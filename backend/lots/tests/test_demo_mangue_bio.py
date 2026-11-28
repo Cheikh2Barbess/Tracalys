@@ -227,6 +227,12 @@ def test_dashboards_tell_the_dried_fruit_story(demo):
     assert data["site_locked"] is True and data["site"]["name"] == "Usine Sud (démo)"
     lots = client_for(south).get("/api/v1/lots/").json()
     assert lots and {lot["site_name"] for lot in lots} == {"Usine Sud (démo)"}
+    # Postes (matin, apres-midi, nuit) : la saison est rangee par poste. La passation d'hier apres-midi a l'usine
+    # Sud attend d'etre lue.
+    assert boss["shifts"]["value"] == 3
+    table = next(d for d in boss["shifts"]["detail"] if d["kind"] == "table")
+    assert len(table["rows"]) == 3 and all(int(r[1]) > 0 for r in table["rows"])
+    assert production["handover"]["status"] == "warn" and "Après-midi" in production["handover"]["subtitle"]
 
 
 def test_reset_archives_the_old_demo_and_old_accounts_cannot_log_in(demo, tenant_a, admin_a):

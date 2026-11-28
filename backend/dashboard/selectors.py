@@ -20,7 +20,7 @@ from django.utils import timezone
 from actions import selectors as action_selectors
 from catalog.models import Article, OrganicStatus, Parcel
 from core.sites import site_options  # noqa: F401 (reprise par les vues et le rapport)
-from dashboard import product_selectors, reliability_selectors
+from dashboard import product_selectors, reliability_selectors, shift_selectors
 from dashboard.indicators import BAD, INFO, OK, STATUS_LABELS, THRESHOLDS, WARN, defaults, status_for, worst
 from dashboard.models import DashboardThreshold
 from lots import selectors as lot_selectors
@@ -43,17 +43,19 @@ RECEPTION = "reception"  # libelle de « l'etape » d'origine d'un lot recu
 ROLE_TILES = {
     User.Role.ADMIN: ["sites", "alerts", "actions", "targets", "products", "produced", "received", "shipped", "yields", "qc",
                       "line_stops", "mttr", "bottleneck", "coverage", "stock", "blocked", "approvals", "expiry",
-                      "suppliers", "organic", "reception_conformity", "data_quality"],
+                      "suppliers", "organic", "reception_conformity", "data_quality", "shifts", "handover"],
     User.Role.LECTURE: ["sites", "alerts", "actions", "targets", "products", "produced", "received", "shipped", "yields", "qc",
                         "line_stops", "mttr", "bottleneck", "coverage", "stock", "blocked", "expiry", "suppliers",
-                        "organic", "reception_conformity"],
-    User.Role.PRODUCTION: ["sites", "alerts", "actions", "targets", "products", "line_stops", "mttr", "runs", "bottleneck",
+                        "organic", "reception_conformity", "shifts"],
+    User.Role.PRODUCTION: ["sites", "handover", "alerts", "actions", "targets", "products", "line_stops", "mttr", "runs",
+                           "bottleneck",
                            "coverage", "wip", "yields", "produced", "received", "shipped", "blocked", "approvals",
-                           "expiry", "late_entries", "data_quality"],
+                           "expiry", "late_entries", "data_quality", "shifts"],
     User.Role.QUALITE: ["alerts", "actions", "products", "qc", "moisture", "ready_without_qc", "blocked", "approvals",
                         "suppliers", "reception_conformity", "organic", "expiry", "yields", "late_entries",
                         "line_stops", "data_quality"],
-    User.Role.OPERATEUR: ["actions", "alerts", "wip", "my_entries", "line_stops", "received", "approvals", "blocked"],
+    User.Role.OPERATEUR: ["handover", "actions", "alerts", "wip", "my_entries", "line_stops", "received", "approvals",
+                          "blocked"],
 }
 
 
@@ -994,7 +996,7 @@ def tile_sites(ctx):
 
 
 TILES = {
-    "sites": tile_sites,
+    "sites": tile_sites, "shifts": shift_selectors.tile_shifts, "handover": shift_selectors.tile_handover,
     "alerts": tile_alerts, "actions": tile_actions, "coverage": reliability_selectors.tile_coverage,
     "mttr": reliability_selectors.tile_mttr, "suppliers": reliability_selectors.tile_suppliers,
     "data_quality": reliability_selectors.tile_data_quality,
@@ -1017,6 +1019,8 @@ def role_tiles(user, site=None):
     codes = ROLE_TILES.get(user.role, [])
     if "sites" in codes and (site is not None or Site.objects.count() < 2):
         codes = [c for c in codes if c != "sites"]
+    if ("shifts" in codes or "handover" in codes) and not shift_selectors.has_active_shifts():
+        codes = [c for c in codes if c not in ("shifts", "handover")]
     return codes
 
 
@@ -1031,7 +1035,7 @@ def dashboard(*, user, days=None, now=None, site=None):
     # periode » : un etat actuel (stock, lots bloques) n'a pas d'historique stocke, donc pas de comparaison.
     previous_ctx = Context(user=user, days=days, now=ctx.now - datetime.timedelta(days=days), site=site)
     for tile in tiles:
-        if tile["scope"] == "period" and not tile["empty"]:
+        if tile["scope"] == "period" and not tile["empty"] and not tile.get("no_compare"):
             before = TILES[tile["code"]](previous_ctx)
             tile["previous"] = None if before["empty"] else before["value"]
     return {

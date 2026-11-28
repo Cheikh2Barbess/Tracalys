@@ -17,5 +17,10 @@ urlpatterns = [
     path("production/stops/options/", views.StopOptionsView.as_view(), name="stop-options"),
     path("production/stops/<uuid:pk>/end/", views.StopEndView.as_view(), name="stop-end"),
     path("production/stops/<uuid:pk>/cancel/", views.StopCancelView.as_view(), name="stop-cancel"),
+    path("production/shifts/", views.ShiftSettingsView.as_view(), name="shift-settings"),
+    path("production/handovers/", views.HandoverListView.as_view(), name="handover-list"),
+    path("production/handovers/options/", views.HandoverOptionsView.as_view(), name="handover-options"),
+    path("production/handovers/<uuid:pk>/", views.HandoverDetailView.as_view(), name="handover-detail"),
+    path("production/handovers/<uuid:pk>/ack/", views.HandoverAckView.as_view(), name="handover-ack"),
     path("production/balance/", views.MaterialBalanceView.as_view(), name="material-balance"),
 ]

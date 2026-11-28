@@ -17,6 +17,9 @@ from lots.models import Lot
 from production import reasons, selectors, services
 from production.api.serializers import (
     AvailableLotSerializer,
+    HandoverCreateSerializer,
+    HandoverSerializer,
+    ShiftConfigureSerializer,
     BalanceFilterSerializer,
     EquipmentSerializer,
     RunCancelSerializer,
@@ -35,6 +38,7 @@ from production.api.serializers import (
 from production.models import Equipment, ProductionRun
 from tenants.models import Site
 from tenants.permissions import (
+    HandoverPermission,
     IsTenantAdmin,
     MaterialBalancePermission,
     ProductionPermission,
@@ -51,6 +55,11 @@ def _site(site_id):
     if site is None:
         raise ValidationError({"site": ["Introuvable."]})
     return site
+
+
+def _shift_options():
+    shifts, current = selectors.options_shifts()
+    return {"shifts": shifts, "current_shift": current}
 
 
 class EquipmentListView(TenantAPIView):
@@ -191,6 +200,7 @@ class ProductionOptionsView(TenantAPIView):
             "waste_reasons": lot_reasons.as_options(reasons.WASTE),
             "late_reasons": lot_reasons.as_options(lot_reasons.LATE_ENTRY),
             "cancel_reasons": lot_reasons.as_options(reasons.RUN_CANCEL),
+            **_shift_options(),
         })
 
 
@@ -369,6 +379,7 @@ class StopOptionsView(TenantAPIView):
             "cancel_reasons": lot_reasons.as_options(reasons.STOP_CANCEL),
             "equipment": EquipmentSerializer(on_user_site(selectors.equipment_list(active=True), request.user),
                                              many=True).data,
+            **_shift_options(),
         })
 
 
@@ -400,3 +411,115 @@ class StopCancelView(TenantAPIView):
         services.cancel_stop(tenant_id=request.user.tenant_id, user=request.user, stop_id=stop.id,
                              **serializer.validated_data)
         return Response(StopSerializer(selectors.stop_or_404(stop_id=pk)).data)
+
+
+# Postes et passation ------------------------------------------------------------------------------------------
+
+
+def _shift_rows():
+    return {"shifts": [{k: v for k, v in r.items() if k not in ("start_time", "end_time")}
+                       for r in selectors.shift_catalog()]}
+
+
+class ShiftSettingsView(TenantAPIView):
+    """Postes de l'entreprise : lecture pour tous les roles, reglage par l'Admin."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated(), ProductionPermission()]
+        return [IsAuthenticated(), IsTenantAdmin()]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        return Response(_shift_rows())
+
+    @extend_schema(request=ShiftConfigureSerializer, responses={200: dict})
+    def put(self, request):
+        serializer = ShiftConfigureSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.configure_shifts(tenant_id=request.user.tenant_id, user=request.user,
+                                  shifts=serializer.validated_data["shifts"])
+        return Response(_shift_rows())
+
+
+def _point_objects(rows, user):
+    """Lots et equipements des points de passation, trouves par la RLS (ceux d'un autre client : introuvables)."""
+    points = []
+    for row in rows:
+        lot = equipment = None
+        if row.get("lot"):
+            lot = Lot.objects.filter(pk=row["lot"]).first()
+            if lot is None:
+                raise ValidationError({"points": ["Lot introuvable."]})
+        if row.get("equipment"):
+            equipment = Equipment.objects.filter(pk=row["equipment"]).first()
+            if equipment is None:
+                raise ValidationError({"points": ["Équipement introuvable."]})
+        points.append({"code": row["code"], "lot": lot, "equipment": equipment, "comment": row.get("comment", "")})
+    return points
+
+
+class HandoverListView(TenantAPIView):
+    permission_classes = [IsAuthenticated, HandoverPermission]
+
+    @extend_schema(responses={200: HandoverSerializer(many=True)})
+    def get(self, request):
+        """Dernieres passations (50), celles du site de l'utilisateur rattache."""
+        return Response(HandoverSerializer(selectors.handovers(site_id=request.user.site_id), many=True).data)
+
+    @extend_schema(request=HandoverCreateSerializer, responses={201: HandoverSerializer})
+    def post(self, request):
+        serializer = HandoverCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        handover = services.create_handover(
+            tenant_id=request.user.tenant_id, user=request.user, shift=data["shift"],
+            shift_date=data.get("shift_date"), site=_site(data.get("site")),
+            points=_point_objects(data["points"], request.user),
+        )
+        return Response(HandoverSerializer(selectors.handover_or_404(handover_id=handover.id)).data,
+                        status=status.HTTP_201_CREATED)
+
+
+class HandoverOptionsView(TenantAPIView):
+    """Listes de l'ecran de passation : postes actifs (celui de maintenant pre-rempli), points, lots, equipements,
+    sites, et l'apercu du resume du poste en cours."""
+
+    permission_classes = [IsAuthenticated, HandoverPermission]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        from production import shifts as shift_catalog
+
+        shifts, current = selectors.options_shifts()
+        lots = on_user_site(Lot.objects.filter(status__in=[Lot.Status.DISPONIBLE, Lot.Status.BLOQUE])
+                            .select_related("article").order_by("-created_at"), request.user)[:200]
+        return Response({
+            "shifts": shifts, "current_shift": current,
+            "points": [{"code": c, "label": p["label"], "needs": p["needs"]} for c, p in shift_catalog.POINTS.items()],
+            "lots": [{"id": str(lot.id), "code": lot.code, "article_name": lot.article.name,
+                      "status": lot.status} for lot in lots],
+            "equipment": EquipmentSerializer(on_user_site(selectors.equipment_list(active=True), request.user),
+                                             many=True).data,
+            "sites": site_options(request.user),
+        })
+
+
+class HandoverDetailView(TenantAPIView):
+    permission_classes = [IsAuthenticated, HandoverPermission]
+
+    @extend_schema(responses={200: HandoverSerializer})
+    def get(self, request, pk):
+        return Response(HandoverSerializer(selectors.handover_or_404(handover_id=pk, user=request.user)).data)
+
+
+class HandoverAckView(TenantAPIView):
+    """L'equipe entrante prend connaissance de la passation."""
+
+    permission_classes = [IsAuthenticated, HandoverPermission]
+
+    @extend_schema(request=None, responses={200: HandoverSerializer})
+    def post(self, request, pk):
+        handover = selectors.handover_or_404(handover_id=pk, user=request.user)
+        services.acknowledge_handover(tenant_id=request.user.tenant_id, user=request.user, handover_id=handover.id)
+        return Response(HandoverSerializer(selectors.handover_or_404(handover_id=pk)).data)

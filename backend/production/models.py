@@ -79,6 +79,7 @@ class ProductionRun(TenantModel):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+")
     late_reason_code = models.CharField("motif de saisie tardive (code)", max_length=40, blank=True)
     late_comment = models.TextField("précision sur la saisie tardive", blank=True)
+    shift_code = models.CharField("poste (code)", max_length=20, blank=True)
 
     class Meta:
         verbose_name = "déclaration de production"
@@ -225,6 +226,7 @@ class LineStop(TenantModel):
                                      related_name="+")
     cancel_reason_code = models.CharField("motif d'annulation (code)", max_length=40, blank=True)
     cancel_comment = models.TextField("précision sur l'annulation", blank=True)
+    shift_code = models.CharField("poste (code)", max_length=20, blank=True)
 
     class Meta:
         verbose_name = "arrêt de ligne"
@@ -233,3 +235,46 @@ class LineStop(TenantModel):
                                    name="linestop_end_after_start"),
         ]
         indexes = [models.Index(fields=["tenant", "started_at"]), models.Index(fields=["tenant", "equipment"])]
+
+
+class ShiftSetting(TenantModel):
+    """Poste de l'entreprise (code de production/shifts.py) : actif ou non, et ses heures. Inactif sans ligne."""
+
+    code = models.CharField("code", max_length=20)
+    is_active = models.BooleanField("actif", default=False)
+    start_time = models.TimeField("début")
+    end_time = models.TimeField("fin")
+
+    class Meta:
+        verbose_name = "poste"
+        constraints = [models.UniqueConstraint(fields=["tenant", "code"], name="shiftsetting_unique_code")]
+
+    def __str__(self):
+        return self.code
+
+
+class ShiftHandover(TenantModel):
+    """Passation de poste : points codes de l'equipe sortante et resume fige du poste. Insertion seule."""
+
+    site = models.ForeignKey("tenants.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    shift_code = models.CharField("poste (code)", max_length=20)
+    shift_label = models.CharField("poste", max_length=60)
+    shift_start = models.DateTimeField("début du poste")
+    shift_end = models.DateTimeField("fin du poste")
+    points = models.JSONField("points", default=list)
+    summary = models.JSONField("résumé du poste", default=dict)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+")
+
+    class Meta:
+        verbose_name = "passation de poste"
+        indexes = [models.Index(fields=["tenant", "created_at"])]
+
+
+class HandoverAck(TenantModel):
+    """Prise de connaissance d'une passation par l'equipe entrante. Une seule, insertion seule."""
+
+    handover = models.OneToOneField(ShiftHandover, on_delete=models.PROTECT, related_name="ack")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+")
+
+    class Meta:
+        verbose_name = "prise de connaissance d'une passation"

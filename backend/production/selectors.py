@@ -21,9 +21,12 @@ from production.models import (
     ProductRoute,
     RouteArticle,
     RouteStep,
+    ShiftHandover,
+    ShiftSetting,
     StepSetting,
 )
 from production import reasons
+from production import shifts as shift_catalog_module
 from production.services import yield_status
 
 PCT = Decimal("0.01")
@@ -292,3 +295,103 @@ def product_names():
     Un article hors parcours est son propre produit (son nom).
     """
     return {a: name for a, name in RouteArticle.objects.values_list("article_id", "route__name")}
+
+
+# Postes et passation ------------------------------------------------------------------------------------------
+
+def shift_catalog():
+    """Les postes du catalogue avec le reglage de l'entreprise (actif, heures). Sans reglage : inactif, heures par
+    defaut."""
+    settings = {s.code: s for s in ShiftSetting.objects.all()}
+    rows = []
+    for item in shift_catalog_module.CATALOG:
+        setting = settings.get(item["code"])
+        start = setting.start_time if setting else item["start"]
+        end = setting.end_time if setting else item["end"]
+        rows.append({
+            "code": item["code"], "name": item["name"], "is_active": bool(setting and setting.is_active),
+            "start": start.strftime("%H:%M"), "end": end.strftime("%H:%M"), "start_time": start, "end_time": end,
+            "label": shift_catalog_module.label(item["code"], start, end),
+            "default_hours": start == item["start"] and end == item["end"],
+        })
+    return rows
+
+
+def active_shifts():
+    return [r for r in shift_catalog() if r["is_active"]]
+
+
+def shift_labels():
+    """Code -> libelle avec heures, pour tous les postes (meme inactifs : une ancienne declaration garde le sien)."""
+    return {r["code"]: r["label"] for r in shift_catalog()}
+
+
+def shift_at(moment, active=None):
+    """Premier poste actif (ordre du catalogue) dont les heures contiennent ce moment. "" sans poste actif."""
+    local = timezone.localtime(moment).time()
+    for row in active if active is not None else active_shifts():
+        if shift_catalog_module.contains(row["start_time"], row["end_time"], local):
+            return row["code"]
+    return ""
+
+
+def options_shifts(now=None):
+    """Postes actifs pour une liste deroulante, et celui de maintenant (pre-rempli)."""
+    active = active_shifts()
+    return ([{"code": r["code"], "label": r["label"]} for r in active],
+            shift_at(now or timezone.now(), active))
+
+
+def handovers(*, site_id=None, limit=50):
+    qs = ShiftHandover.objects.select_related("site", "user", "ack__user").order_by("-created_at")
+    if site_id:
+        qs = qs.filter(site_id=site_id)
+    return qs[:limit]
+
+
+def handover_or_404(*, handover_id, user=None):
+    found = ShiftHandover.objects.select_related("site", "user", "ack__user").filter(pk=handover_id).first()
+    if found is None or (user is not None and user.site_id and found.site_id != user.site_id):
+        raise Http404
+    return found
+
+
+def shift_summary(*, start, end, site_id=None, now=None):
+    """Resume d'un poste, fige dans la passation : ce qui a ete declare pendant le poste et l'etat au moment de la
+    passation (arrets en cours, lots bloques, actions ouvertes)."""
+    from actions.models import Action
+
+    now = now or timezone.now()
+    found = runs(site_id=site_id, include_cancelled=False).filter(ended_at__gte=start, ended_at__lt=end)
+    by_step = OrderedDict()
+    for run in found:
+        row = by_step.setdefault(run.step, {"step": run.step, "label": run.get_step_display(), "count": 0,
+                                            "kg": Decimal("0"), "unit": run.output_lot.article.base_unit})
+        row["count"] += 1
+        row["kg"] += run.output_quantity
+    stops = [decorate_stop(s, now=now, start=start, end=min(end, now))
+             for s in line_stops(start=start, end=end, include_cancelled=False, site_id=site_id)]
+    ongoing = [decorate_stop(s, now=now) for s in line_stops(include_cancelled=False, site_id=site_id)
+               .filter(ended_at__isnull=True, started_at__lte=now)]
+    blocked = Lot.objects.filter(status=Lot.Status.BLOQUE).order_by("code")
+    if site_id:
+        blocked = blocked.filter(site_id=site_id)
+    actions = Action.objects.filter(status__in=[Action.Status.OUVERTE, Action.Status.EN_COURS])
+    if site_id:
+        actions = actions.filter(Q(line_stop__site_id=site_id) | Q(equipment__site_id=site_id) |
+                                 Q(lot__site_id=site_id) |
+                                 Q(line_stop__isnull=True, equipment__isnull=True, lot__isnull=True))
+    blocked_codes = list(blocked.values_list("code", flat=True)[:21])
+    return {
+        "window": {"start": timezone.localtime(start).isoformat(), "end": timezone.localtime(end).isoformat()},
+        "runs": {"count": sum(r["count"] for r in by_step.values()),
+                 "by_step": [{**r, "kg": str(r["kg"].quantize(Decimal("0.001")))} for r in by_step.values()]},
+        "stops": {"count": len(stops),
+                  "unplanned_hours": float(round(sum((s.duration_hours for s in stops if not s.planned),
+                                                     Decimal("0")), 1))},
+        "ongoing_stops": [{"equipment": s.equipment.code, "cause": s.cause_label,
+                           "since": timezone.localtime(s.started_at).isoformat()} for s in ongoing],
+        "blocked_lots": {"count": blocked.count(), "codes": blocked_codes[:20]},
+        "open_actions": {"count": actions.count(),
+                         "overdue": actions.filter(due_date__lt=timezone.localdate(now)).count()},
+    }

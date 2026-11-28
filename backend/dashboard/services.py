@@ -8,7 +8,7 @@ from rest_framework.exceptions import ValidationError
 
 from audit.services import record_audit
 from dashboard.indicators import HIGHER, THRESHOLDS
-from dashboard.models import DashboardThreshold, DataExport, ProductionTarget
+from dashboard.models import DashboardOption, DashboardThreshold, DataExport, ProductionTarget
 from dashboard import reasons
 from events.services import publish_event
 from lots import reasons as lot_reasons
@@ -145,3 +145,29 @@ def record_export(*, tenant_id, user, kind, params, row_count):
     publish_event(tenant_id=tenant_id, event_type="dashboard.data_exported",
                   payload={"export_id": str(export.id), "kind": kind, "params": params, "row_count": row_count})
     return export
+
+
+# Options d'affichage ----------------------------------------------------------------------
+
+@transaction.atomic
+def set_option(*, tenant_id, user, code, enabled):
+    """Active ou desactive une option d'affichage du tableau de bord (Admin). Au journal d'audit."""
+    if code not in DashboardOption.Code.values:
+        raise ValidationError({"code": ["Option inconnue."]})
+    row = DashboardOption.objects.select_for_update().filter(code=code).first()
+    if row is None:
+        if not enabled:
+            return None
+        row = DashboardOption.objects.create(tenant_id=tenant_id, code=code, enabled=True)
+        record_audit(tenant_id=tenant_id, user=user, action="create", entity=row,
+                     new_values={"code": code, "enabled": True})
+    elif row.enabled != enabled:
+        row.enabled = enabled
+        row.save(update_fields=["enabled", "updated_at"])
+        record_audit(tenant_id=tenant_id, user=user, action="update", entity=row,
+                     old_values={"code": code, "enabled": not enabled}, new_values={"code": code, "enabled": enabled})
+    else:
+        return row
+    publish_event(tenant_id=tenant_id, event_type="dashboard.option_changed",
+                  payload={"code": code, "enabled": enabled})
+    return row

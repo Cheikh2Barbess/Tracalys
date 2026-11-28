@@ -6,7 +6,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useSession } from "@/components/AppShell";
 import { errorText } from "@/components/Codes";
-import { StatusBadge } from "@/components/Status";
+import { FictiveBadge, StatusBadge } from "@/components/Status";
 import { api } from "@/lib/api";
 import { Threshold, thresholdText } from "@/lib/thresholds";
 
@@ -18,10 +18,24 @@ export default function Seuils() {
   const [rows, setRows] = useState<Row[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fictive, setFictive] = useState<boolean | null>(null);
 
   useEffect(() => {
     api<Row[]>("dashboard/thresholds/").then(setRows).catch((e) => setError(errorText(e)));
+    api<{ fictive: boolean }>("dashboard/options/").then((o) => setFictive(o.fictive)).catch((e) => setError(errorText(e)));
   }, []);
+
+  async function onFictive(show: boolean) {
+    setError(null);
+    setMessage(null);
+    try {
+      const o = await api<{ fictive: boolean }>("dashboard/options/", { method: "PUT", body: JSON.stringify({ fictive: show }) });
+      setFictive(o.fictive);
+      setMessage(o.fictive ? "Les indicateurs fictifs sont affichés." : "Les indicateurs fictifs sont cachés.");
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
 
   function replace(row: Row) {
     setRows((old) => old.map((r) => (r.code === row.code ? row : r)));
@@ -67,6 +81,23 @@ export default function Seuils() {
         derrière : réglez-les selon vos objectifs. Chaque changement est inscrit au journal d&apos;audit.
       </p>
       {message && <p className="notice" role="status">{message}</p>}
+      {fictive !== null && (
+        <section style={{ border: "1px dashed var(--line-strong)", borderRadius: 8, padding: 12, display: "grid", gap: 8, maxWidth: 900, marginBottom: 16 }}>
+          <strong>
+            Indicateurs à venir, en chiffres fictifs <FictiveBadge />
+          </strong>
+          <small style={{ color: "var(--text-2)" }}>
+            TRS des séchoirs, micro-arrêts, température des séchoirs, énergie et eau, ordres de fabrication, livraisons à l&apos;heure,
+            maintenance préventive, coût de revient et prévision de fin de saison. Tracalys ne mesure pas encore ces données : les
+            tuiles portent vos noms de séchoirs, produits et clients, mais des chiffres inventés, toujours marqués « Fictif ». Elles
+            n&apos;entrent jamais dans le rapport du mois ni dans les exports. Le changement est inscrit au journal d&apos;audit.
+          </small>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <input type="checkbox" checked={fictive} onChange={(e) => onFictive(e.target.checked)} />
+            Montrer ces indicateurs au tableau de bord
+          </label>
+        </section>
+      )}
       {error && <p role="alert">{error}</p>}
       <div style={{ display: "grid", gap: 12, maxWidth: 900 }}>
         {rows.map((r) => (

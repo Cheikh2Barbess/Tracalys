@@ -13,6 +13,7 @@ from dashboard.api.serializers import (
     DashboardQuerySerializer,
     ExportSerializer,
     GapQuerySerializer,
+    OptionsSerializer,
     ReportQuerySerializer,
     TargetQuerySerializer,
     TargetWriteSerializer,
@@ -40,6 +41,27 @@ class DashboardView(TenantAPIView):
         query.is_valid(raise_exception=True)
         site = selectors.site_scope(request.user, query.validated_data.get("site"))
         return Response(selectors.dashboard(user=request.user, days=query.validated_data.get("days"), site=site))
+
+
+class OptionsView(TenantAPIView):
+    """Options d'affichage : lisibles par tous les roles du tableau de bord, reglees par l'Admin."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [DashboardPermission()]
+        return [IsAuthenticated(), IsTenantAdmin()]
+
+    @extend_schema(responses={200: OptionsSerializer})
+    def get(self, request):
+        return Response(selectors.options())
+
+    @extend_schema(request=OptionsSerializer, responses={200: OptionsSerializer})
+    def put(self, request):
+        serializer = OptionsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.set_option(tenant_id=request.user.tenant_id, user=request.user, code="fictive",
+                            enabled=serializer.validated_data["fictive"])
+        return Response(selectors.options())
 
 
 class ThresholdListView(TenantAPIView):

@@ -61,3 +61,24 @@ class DataExport(TenantModel):
 
     def __str__(self):
         return f"{self.kind} {self.params}"
+
+
+class DashboardOption(TenantModel):
+    """Option d'affichage du tableau de bord reglee par l'Admin. Sans ligne : desactivee.
+
+    « fictive » : montrer les indicateurs du groupe C (TRS, energie, OF...) avec des chiffres inventes, marques
+    « Fictif » (decision du proprietaire, 28/11/2026). Jamais dans le rapport ni l'export.
+    """
+
+    class Code(models.TextChoices):
+        FICTIVE = "fictive", "Indicateurs fictifs (groupe C)"
+
+    code = models.CharField("option", max_length=20, choices=Code.choices)
+    enabled = models.BooleanField("active", default=False)
+
+    class Meta:
+        verbose_name = "option du tableau de bord"
+        constraints = [models.UniqueConstraint(fields=["tenant", "code"], name="dashboardoption_unique_code")]
+
+    def __str__(self):
+        return self.code

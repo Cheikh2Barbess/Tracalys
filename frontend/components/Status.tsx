@@ -35,6 +35,16 @@ export function StatusBadge({ status, text, title }: { status: Status; text?: st
   );
 }
 
+// Pastille « Fictif » : indicateur montre avec des chiffres inventes (groupe C, en attendant les vraies donnees).
+// Bordure en pointilles et mot explicite : ne se confond avec aucun etat du code couleur.
+export function FictiveBadge() {
+  return (
+    <span className="fictive-badge" title="Chiffres inventés pour montrer l'indicateur. Ils ne décrivent pas votre activité.">
+      Fictif
+    </span>
+  );
+}
+
 // Etats deja connus des ecrans, convertis dans le code couleur (regles fixes, sans seuil).
 export const LOT_STATUS: Record<string, { status: Status; text: string }> = {
   disponible: { status: "ok", text: "Disponible" },

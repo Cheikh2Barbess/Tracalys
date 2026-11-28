@@ -11,7 +11,7 @@ import { useSession } from "@/components/AppShell";
 import { Detail, DetailView, round, Sparkline } from "@/components/Charts";
 import { errorText } from "@/components/Codes";
 import { Icon, IconName } from "@/components/Icon";
-import { Status, StatusBadge, STATUS_META } from "@/components/Status";
+import { FictiveBadge, Status, StatusBadge, STATUS_META } from "@/components/Status";
 import { SiteFilter, SiteRef, initialSite, storeSite, withSite } from "@/components/SiteFilter";
 import { api, ApiError, download } from "@/lib/api";
 import { Threshold, thresholdText } from "@/lib/thresholds";
@@ -26,6 +26,8 @@ type Tile = {
   status_label: string;
   subtitle: string;
   no_compare?: boolean;
+  // Groupe C montre avec des chiffres inventes (option Admin) : badge « Fictif », jamais exporte.
+  fictive?: boolean;
   threshold: Threshold | null;
   detail: Detail[];
   empty: boolean;
@@ -92,6 +94,15 @@ const TILE_ICONS: Record<string, IconName> = {
   runs: "activity",
   my_entries: "list-checks",
   ready_without_qc: "flask-conical",
+  fx_oee: "activity",
+  fx_micro_stops: "circle-pause",
+  fx_process: "droplets",
+  fx_energy: "factory",
+  fx_orders: "list-checks",
+  fx_otif: "ship",
+  fx_maintenance: "wrench",
+  fx_costs: "scale",
+  fx_forecast: "trending-up",
 };
 
 function TileValue({ tile }: { tile: Tile }) {
@@ -163,12 +174,20 @@ function Freshness({ entry }: { entry: Tile["last_entry"] }) {
 function TileCard({ tile, days, onOpen }: { tile: Tile; days: number; onOpen: () => void }) {
   const firstLine = tile.detail.find((d) => d.kind === "line");
   return (
-    <button type="button" className="tile" onClick={onOpen} aria-label={`${tile.title} : ${tile.status_label}. Ouvrir en plein écran`}>
+    <button
+      type="button"
+      className={tile.fictive ? "tile tile-fictive" : "tile"}
+      onClick={onOpen}
+      aria-label={`${tile.title}${tile.fictive ? " (chiffres fictifs)" : ""} : ${tile.status_label}. Ouvrir en plein écran`}
+    >
       <span className="tile-head">
         <span className="tile-icon">
           <Icon name={TILE_ICONS[tile.code] || "activity"} size={17} />
         </span>
-        <StatusBadge status={tile.status} text={tile.status_label} />
+        <span className="tile-badges">
+          {tile.fictive && <FictiveBadge />}
+          <StatusBadge status={tile.status} text={tile.status_label} />
+        </span>
       </span>
       <span className="tile-title">{tile.title}</span>
       <TileValue tile={tile} />
@@ -188,7 +207,7 @@ function TileCard({ tile, days, onOpen }: { tile: Tile; days: number; onOpen: ()
 
 function FullScreen({ tile, days, site, onClose, canExport }: { tile: Tile; days: number; site: string; onClose: () => void; canExport: boolean }) {
   const [exportError, setExportError] = useState<string | null>(null);
-  const hasTable = tile.detail.some((d) => d.kind === "table" || d.kind === "tabs");
+  const hasTable = !tile.fictive && tile.detail.some((d) => d.kind === "table" || d.kind === "tabs");
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     close.current?.focus();
@@ -208,12 +227,20 @@ function FullScreen({ tile, days, site, onClose, canExport }: { tile: Tile; days
             <Icon name={TILE_ICONS[tile.code] || "activity"} size={18} />
           </span>
           <h2 id="tile-full-title">{tile.title}</h2>
+          {tile.fictive && <FictiveBadge />}
           <StatusBadge status={tile.status} text={tile.status_label} />
           <button ref={close} type="button" className="overlay-close" onClick={onClose}>
             <Icon name="x" size={16} />
             Fermer (Échap)
           </button>
         </div>
+        {tile.fictive && (
+          <p className="notice fictive-note" role="note">
+            <Icon name="info" size={16} />
+            Chiffres fictifs : cet indicateur montre ce que Tracalys calculera plus tard. Les noms sont les vôtres, les chiffres sont
+            inventés. Il n&apos;entre ni dans le rapport du mois ni dans les exports.
+          </p>
+        )}
         <section className="card overlay-summary">
           <TileValue tile={tile} />
           <div style={{ marginTop: 8 }}>
@@ -316,7 +343,9 @@ function DashboardScreen() {
   const onClose = useCallback(() => setOpen(null), []);
   if (!me) return null;
   const tile = data?.tiles.find((t) => t.code === open);
-  const counts = (data?.tiles || []).reduce((acc, t) => ({ ...acc, [t.status]: (acc[t.status] || 0) + 1 }), {} as Record<string, number>);
+  // Les tuiles fictives ne comptent pas dans le resume des couleurs : leurs etats sont inventes.
+  const fictive = (data?.tiles || []).filter((t) => t.fictive).length;
+  const counts = (data?.tiles || []).filter((t) => !t.fictive).reduce((acc, t) => ({ ...acc, [t.status]: (acc[t.status] || 0) + 1 }), {} as Record<string, number>);
   return (
     <main>
       <div className="dash-head">
@@ -374,6 +403,12 @@ function DashboardScreen() {
             .map((s) => (
               <StatusBadge key={s} status={s} text={`${counts[s]} ${STATUS_META[s].label.toLowerCase()}`} />
             ))}
+          {fictive > 0 && (
+            <span className="tile-badges">
+              <FictiveBadge />
+              <small className="muted">{fictive} indicateurs en chiffres fictifs, hors résumé</small>
+            </span>
+          )}
           <small className="muted">Calculé le {new Date(data.generated_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</small>
         </div>
       )}

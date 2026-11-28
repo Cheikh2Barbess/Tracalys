@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from catalog.models import Article, UnitConversion
+from core.sites import check_user_site, on_user_site, site_options
 from core.api import TenantAPIView
 from lots import reasons as lot_reasons
 from lots.models import Lot
@@ -57,7 +58,7 @@ class EquipmentListView(TenantAPIView):
 
     @extend_schema(responses={200: EquipmentSerializer(many=True)})
     def get(self, request):
-        return Response(EquipmentSerializer(selectors.equipment_list(), many=True).data)
+        return Response(EquipmentSerializer(on_user_site(selectors.equipment_list(), request.user), many=True).data)
 
     @extend_schema(request=EquipmentSerializer, responses={201: EquipmentSerializer})
     def post(self, request):
@@ -74,11 +75,14 @@ class EquipmentDetailView(TenantAPIView):
 
     @extend_schema(responses={200: EquipmentSerializer})
     def get(self, request, pk):
-        return Response(EquipmentSerializer(selectors.equipment_or_404(equipment_id=pk)).data)
+        equipment = selectors.equipment_or_404(equipment_id=pk)
+        check_user_site(request.user, equipment.site_id)
+        return Response(EquipmentSerializer(equipment).data)
 
     @extend_schema(request=EquipmentSerializer, responses={200: EquipmentSerializer})
     def patch(self, request, pk):
         equipment = selectors.equipment_or_404(equipment_id=pk)
+        check_user_site(request.user, equipment.site_id)
         serializer = EquipmentSerializer(equipment, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
@@ -95,7 +99,8 @@ class RunListView(TenantAPIView):
     @extend_schema(responses={200: RunSerializer(many=True)})
     def get(self, request):
         """Dernieres declarations (100)."""
-        found = selectors.mark_cancellable([selectors.decorate(r) for r in selectors.runs()[:100]])
+        found = selectors.mark_cancellable([selectors.decorate(r) for r in
+                                            selectors.runs(site_id=request.user.site_id)[:100]])
         return Response(RunSerializer(found, many=True).data)
 
     @extend_schema(request=RunCreateSerializer, responses={201: RunSerializer})
@@ -128,7 +133,9 @@ class RunDetailView(TenantAPIView):
 
     @extend_schema(responses={200: RunSerializer})
     def get(self, request, pk):
-        return Response(RunSerializer(selectors.decorate(selectors.run_or_404(run_id=pk))).data)
+        run = selectors.run_or_404(run_id=pk)
+        check_user_site(request.user, run.site_id)
+        return Response(RunSerializer(selectors.decorate(run)).data)
 
 
 class RunCancelView(TenantAPIView):
@@ -139,6 +146,7 @@ class RunCancelView(TenantAPIView):
     @extend_schema(request=RunCancelSerializer, responses={200: RunSerializer})
     def post(self, request, pk):
         run = selectors.run_or_404(run_id=pk)
+        check_user_site(request.user, run.site_id)
         serializer = RunCancelSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         services.cancel_run(tenant_id=request.user.tenant_id, user=request.user, run_id=run.id,
@@ -159,7 +167,8 @@ class ProductionOptionsView(TenantAPIView):
             .order_by("article_type", "code")
         )
         routes = selectors.route_steps_by_article()
-        available = selectors.production_options()
+        available = [lot for lot in selectors.production_options()
+                     if not request.user.site_id or lot.site_id == request.user.site_id]
         lots = AvailableLotSerializer(available, many=True).data
         for lot, row in zip(available, lots):
             row["route_steps"] = (routes.get(lot.article_id) or {}).get("steps")
@@ -167,8 +176,9 @@ class ProductionOptionsView(TenantAPIView):
         return Response({
             "steps": [{"code": s["code"], "label": s["label"]} for s in selectors.active_steps()],
             "routes": selectors.active_routes(),
-            "equipment": EquipmentSerializer(selectors.equipment_list(active=True), many=True).data,
-            "sites": [{"id": str(s.id), "name": s.name} for s in Site.objects.order_by("name")],
+            "equipment": EquipmentSerializer(on_user_site(selectors.equipment_list(active=True), request.user),
+                                             many=True).data,
+            "sites": site_options(request.user),
             "lots": lots,
             "output_articles": [
                 {"id": str(a.id), "code": a.code, "name": a.name, "article_type": a.article_type,
@@ -194,14 +204,18 @@ class MaterialBalanceView(TenantAPIView):
         query = BalanceFilterSerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         f = query.validated_data
+        site_id = f.get("site")
+        if request.user.site_id:
+            check_user_site(request.user, site_id or request.user.site_id)
+            site_id = request.user.site_id
         found, totals = selectors.material_balance(
-            date_from=f.get("date_from"), date_to=f.get("date_to"), step=f.get("step"), site_id=f.get("site"),
+            date_from=f.get("date_from"), date_to=f.get("date_to"), step=f.get("step"), site_id=site_id,
         )
         return Response({
             "runs": RunSerializer(found, many=True).data,
             "totals": StepTotalSerializer(totals, many=True).data,
             "steps": [{"code": c, "label": label} for c, label in ProductionRun.Step.choices],
-            "sites": [{"id": str(s.id), "name": s.name} for s in Site.objects.order_by("name")],
+            "sites": site_options(request.user),
         })
 
 
@@ -323,7 +337,8 @@ class StopListView(TenantAPIView):
                 uuid.UUID(equipment_id)
             except ValueError:
                 raise ValidationError({"equipment": ["Identifiant attendu."]})
-        found = selectors.line_stops(start=timezone.now() - datetime.timedelta(days=days), equipment_id=equipment_id)
+        found = selectors.line_stops(start=timezone.now() - datetime.timedelta(days=days), equipment_id=equipment_id,
+                                     site_id=request.user.site_id)
         if request.query_params.get("cause"):
             found = found.filter(cause_code=request.query_params["cause"])
         if request.query_params.get("ongoing") in ("1", "true"):
@@ -352,7 +367,8 @@ class StopOptionsView(TenantAPIView):
             "causes": [{"code": c, "label": label, "planned": c in reasons.PLANNED_STOPS}
                        for c, label in reasons.STOP_CAUSES.items()],
             "cancel_reasons": lot_reasons.as_options(reasons.STOP_CANCEL),
-            "equipment": EquipmentSerializer(selectors.equipment_list(active=True), many=True).data,
+            "equipment": EquipmentSerializer(on_user_site(selectors.equipment_list(active=True), request.user),
+                                             many=True).data,
         })
 
 
@@ -362,6 +378,7 @@ class StopEndView(TenantAPIView):
     @extend_schema(request=StopEndSerializer, responses={200: StopSerializer})
     def post(self, request, pk):
         stop = selectors.stop_or_404(stop_id=pk)
+        check_user_site(request.user, stop.site_id)
         serializer = StopEndSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         services.end_stop(tenant_id=request.user.tenant_id, user=request.user, stop_id=stop.id,
@@ -377,6 +394,7 @@ class StopCancelView(TenantAPIView):
     @extend_schema(request=StopCancelSerializer, responses={200: StopSerializer})
     def post(self, request, pk):
         stop = selectors.stop_or_404(stop_id=pk)
+        check_user_site(request.user, stop.site_id)
         serializer = StopCancelSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         services.cancel_stop(tenant_id=request.user.tenant_id, user=request.user, stop_id=stop.id,

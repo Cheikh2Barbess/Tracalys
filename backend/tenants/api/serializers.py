@@ -11,12 +11,20 @@ class SiteSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at"]
 
 
+def site_ref(site):
+    return {"id": str(site.id), "name": site.name} if site else None
+
+
 class MeSerializer(serializers.ModelSerializer):
     tenant_name = serializers.CharField(source="tenant.name", read_only=True)
+    site = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "username", "first_name", "last_name", "role", "tenant_id", "tenant_name"]
+        fields = ["id", "username", "first_name", "last_name", "role", "tenant_id", "tenant_name", "site"]
+
+    def get_site(self, obj):
+        return site_ref(obj.site)
 
 
 class LoginSerializer(serializers.Serializer):
@@ -41,12 +49,16 @@ class PersonSerializer(serializers.ModelSerializer):
 class UserCardSerializer(PersonSerializer):
     role_label = serializers.CharField(source="get_role_display", read_only=True)
     manager = serializers.SerializerMethodField()
+    site = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = ["id", "username", "first_name", "last_name", "full_name", "job_title", "job_title_other",
-                  "job_title_label", "phone", "email", "role", "role_label", "manager", "is_active",
+                  "job_title_label", "phone", "email", "role", "role_label", "manager", "site", "is_active",
                   "last_login", "date_joined"]
+
+    def get_site(self, obj):
+        return site_ref(obj.site)
 
     def get_manager(self, obj):
         m = obj.manager
@@ -67,4 +79,6 @@ class UserWriteSerializer(serializers.Serializer):
     email = serializers.EmailField(required=False, allow_blank=True)
     role = serializers.ChoiceField(choices=User.Role.choices, required=False)
     manager = serializers.UUIDField(required=False, allow_null=True)
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site de rattachement. Vide : toute l'entreprise.")
     is_active = serializers.BooleanField(required=False)

@@ -10,13 +10,15 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.sites import on_user_site
+from core.tenancy import tenant_context
 from core.api import TenantAPIView
 from tenants import selectors, services
 from tenants import jobs
 from tenants.api.serializers import (
     LoginSerializer, MeSerializer, PersonSerializer, SiteSerializer, UserCardSerializer, UserWriteSerializer,
 )
-from tenants.models import User
+from tenants.models import Site, User
 from tenants.permissions import ReferentialPermission, UserCardPermission, UserManagePermission
 
 
@@ -48,7 +50,11 @@ class LoginView(APIView):
         if user is None or user.tenant_id is None or not user.tenant.is_active:
             return Response({"detail": "Identifiants invalides."}, status=status.HTTP_400_BAD_REQUEST)
         login(request, user)
-        return Response(MeSerializer(user).data)
+        # La requete de connexion n'a pas encore d'entreprise : le site de rattachement (table protegee par la
+        # RLS) se lit dans le contexte de l'entreprise de la personne.
+        with tenant_context(user.tenant_id):
+            data = MeSerializer(user).data
+        return Response(data)
 
 
 class LogoutView(APIView):
@@ -71,7 +77,7 @@ class SiteListView(TenantAPIView):
 
     @extend_schema(responses={200: SiteSerializer(many=True)})
     def get(self, request):
-        return Response(SiteSerializer(selectors.list_sites(), many=True).data)
+        return Response(SiteSerializer(on_user_site(selectors.list_sites(), request.user, "id"), many=True).data)
 
     @extend_schema(request=SiteSerializer, responses={201: SiteSerializer})
     def post(self, request):
@@ -105,6 +111,16 @@ def _manager(request, data):
     return {**data, "manager": manager}
 
 
+def _site(data):
+    """Site de rattachement, cherche sous la RLS : le site d'une autre entreprise est introuvable."""
+    if data.get("site") is None:
+        return data
+    site = Site.objects.filter(pk=data["site"]).first()
+    if site is None:
+        raise ValidationError({"site": ["Site introuvable."]})
+    return {**data, "site": site}
+
+
 class UserListView(TenantAPIView):
     """Ecran Utilisateurs (Admin) : liste complete et creation."""
 
@@ -112,14 +128,14 @@ class UserListView(TenantAPIView):
 
     @extend_schema(responses={200: UserCardSerializer(many=True)})
     def get(self, request):
-        users = selectors.users_of_tenant(tenant_id=request.user.tenant_id).select_related("manager")
+        users = selectors.users_of_tenant(tenant_id=request.user.tenant_id).select_related("manager", "site")
         return Response(UserCardSerializer(users, many=True).data)
 
     @extend_schema(request=UserWriteSerializer, responses={201: UserCardSerializer})
     def post(self, request):
         serializer = UserWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        data = _manager(request, serializer.validated_data)
+        data = _site(_manager(request, serializer.validated_data))
         missing = [f for f in ("username", "password", "role") if not data.get(f)]
         if missing:
                 raise ValidationError({f: ["Ce champ est obligatoire."] for f in missing})
@@ -167,7 +183,7 @@ class UserDetailView(TenantAPIView):
         target = selectors.user_of_tenant_or_404(tenant_id=request.user.tenant_id, user_id=pk)
         serializer = UserWriteSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        data = _manager(request, serializer.validated_data)
+        data = _site(_manager(request, serializer.validated_data))
         data.pop("username", None)  # l'identifiant ne change pas : il est cite dans tout le journal
         user = services.update_user(tenant_id=request.user.tenant_id, user=request.user, target=target, **data)
         return Response(UserCardSerializer(user).data)

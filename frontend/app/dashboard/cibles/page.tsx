@@ -7,10 +7,11 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/AppShell";
 import { CodePicker, Option, errorText, unitLabel } from "@/components/Codes";
+import { SiteRef, initialSite, storeSite, withSite } from "@/components/SiteFilter";
 import { api } from "@/lib/api";
 
 type Row = { id: string; code: string; name: string; unit: string; article_type: string; product: string; months: (number | null)[] };
-type Payload = { year: number; months: string[]; articles: Row[]; change_reasons: Option[] };
+type Payload = { year: number; months: string[]; articles: Row[]; change_reasons: Option[]; site: SiteRef | null; sites: SiteRef[]; site_locked: boolean };
 
 const TYPE_LABELS: Record<string, string> = { semi_fini: "semi-fini", fini: "produit fini" };
 
@@ -20,10 +21,13 @@ export default function Cibles() {
   const [data, setData] = useState<Payload | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [site, setSite] = useState<string | null>(null);
+  useEffect(() => setSite(initialSite()), []);
 
   const load = useCallback(() => {
-    api<Payload>(`dashboard/targets/?year=${year}`).then(setData).catch((e) => setError(errorText(e)));
-  }, [year]);
+    if (site === null) return;
+    api<Payload>(withSite(`dashboard/targets/?year=${year}`, site)).then(setData).catch((e) => setError(errorText(e)));
+  }, [year, site]);
   useEffect(() => {
     if (me) load();
   }, [me, load]);
@@ -38,9 +42,9 @@ export default function Cibles() {
       return v === "" ? null : v;
     });
     try {
-      const saved = await api<Row>("dashboard/targets/", { method: "PUT", body: JSON.stringify({ article: row.id, year, months, reason_code: form.get("reason_code") || "", reason_comment: form.get("reason_comment") || "" }) });
+      const saved = await api<Row>("dashboard/targets/", { method: "PUT", body: JSON.stringify({ article: row.id, year, months, site: data?.site?.id || null, reason_code: form.get("reason_code") || "", reason_comment: form.get("reason_comment") || "" }) });
       setData((d) => (d ? { ...d, articles: d.articles.map((a) => (a.id === saved.id ? saved : a)) } : d));
-      setMessage(`Cibles ${year} de « ${row.name} » enregistrées.`);
+      setMessage(`Cibles ${year} de « ${row.name} » enregistrées${data?.site ? ` pour ${data.site.name}` : ""}.`);
     } catch (e) {
       setError(errorText(e));
     }
@@ -113,6 +117,32 @@ export default function Cibles() {
         Case vide : pas de cible ce mois-là (hors saison par exemple).
         {!isAdmin && " Seul l'administrateur modifie les cibles."}
       </p>
+      {data && data.sites.length > 1 && !data.site_locked && (
+        <p style={{ maxWidth: 820 }} className="muted">
+          Plusieurs sites : saisissez les cibles site par site, ou une seule fois pour toute l&apos;entreprise. Sans filtre, le
+          tableau de bord additionne les cibles de l&apos;entreprise et celles des sites.
+        </p>
+      )}
+      {data && data.sites.length > 1 && !data.site_locked && (
+        <label style={{ display: "inline-flex", gap: 8, alignItems: "center", marginRight: 16 }}>
+          Cibles de
+          <select
+            value={data.site?.id || ""}
+            onChange={(e) => {
+              storeSite(e.target.value);
+              setSite(e.target.value);
+            }}
+          >
+            <option value="">Toute l&apos;entreprise (sans site)</option>
+            {data.sites.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {data?.site_locked && data.site && <p className="muted">Cibles du site {data.site.name}.</p>}
       <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
         Année
         <select value={year} onChange={(e) => setYear(Number(e.target.value))}>

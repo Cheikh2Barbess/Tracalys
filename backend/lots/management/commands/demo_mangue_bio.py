@@ -57,7 +57,10 @@ ACCOUNTS = [
     ("demo.qualite", User.Role.QUALITE, "Mariam", "Koné", "responsable_qualite"),
     ("demo.production", User.Role.PRODUCTION, "Yao", "Kouassi", "responsable_production"),
     ("demo.reception", User.Role.OPERATEUR, "Issa", "Ouattara", "receptionnaire"),
+    # Rattache a l'usine Sud : il ne voit et ne saisit que pour ce site (sauf tracabilite et rappel).
+    ("demo.sud", User.Role.PRODUCTION, "Adama", "Traoré", "chef_equipe"),
 ]
+SITE_ACCOUNT = "demo.sud"
 # Producteurs fictifs : parcelle -> (nom, village, surface en ha, statut bio)
 PRODUCERS = {
     "NAP-07": ("Coulibaly Souleymane (producteur démo)", "Napiéolédougou", "3.2", "bio"),
@@ -295,7 +298,7 @@ class Command(BaseCommand):
     def _existing_demo(self):
         """L'entreprise de demo a remettre a zero. Garde-fou : jamais une entreprise cliente.
 
-        Elle doit porter le nom de la demo ET posseder les 4 comptes demo.*, et rien d'autre ne doit les porter.
+        Elle doit porter le nom de la demo ET posseder les comptes demo.* trouves, et rien d'autre ne doit les porter.
         """
         users = [find_user_by_username(u) for u, *_ in ACCOUNTS]
         found = [u for u in users if u is not None]
@@ -348,10 +351,19 @@ class Demo:
                             job_title=job)
         self.users["admin"] = self.admin
         for username, role, first, last, job in ACCOUNTS[1:]:
+            if username == SITE_ACCOUNT:
+                continue  # cree avec les sites (_site_account)
             self.users[role] = tenants.create_user(
                 tenant_id=self.t, user=self.admin, username=username, password=self.password, role=role,
                 first_name=first, last_name=last, job_title=job, manager=self.admin,
             )
+
+    def _site_account(self, site):
+        username, role, first, last, job = next(a for a in ACCOUNTS if a[0] == SITE_ACCOUNT)
+        self.site_user = tenants.create_user(
+            tenant_id=self.t, user=self.admin, username=username, password=self.password, role=role,
+            first_name=first, last_name=last, job_title=job, manager=self.users[User.Role.PRODUCTION], site=site,
+        )
 
     def _catalog(self):
         t, u = self.t, self.admin
@@ -878,6 +890,7 @@ class Demo:
             self._steps_and_routes(self.a)
             sites, self.e = self._sites()
             nord, sud = sites["nord"], sites["sud"]
+            self._site_account(sud)
             # Seuil propre a l'entreprise (ecran Seuils) : saisies tardives tolerees jusqu'a 3 %, rouge a 10 %.
             dashboard.set_threshold(tenant_id=self.t, user=self.admin, code="late_entries_pct", green="3", red="10")
 

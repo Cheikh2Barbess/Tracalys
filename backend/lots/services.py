@@ -78,10 +78,13 @@ def is_late(*, occurred_at, created_at):
     return created_at - occurred_at > LATE_ENTRY_TOLERANCE
 
 
-def default_site(site=None):
-    """Site d'une saisie : celui choisi, sinon le seul site de l'entreprise. Obligatoire s'il y en a plusieurs."""
+def default_site(site=None, user=None):
+    """Site d'une saisie : celui de l'utilisateur rattache a un site (un autre est refuse), sinon celui choisi,
+    sinon le seul site de l'entreprise. Obligatoire s'il y en a plusieurs."""
+    from core.sites import entry_site
     from tenants.models import Site
 
+    site = entry_site(user, site)
     if site is not None:
         return site
     sites = list(Site.objects.all()[:2])
@@ -217,7 +220,7 @@ def receive_lot(*, tenant_id, user, article, supplier, supplier_lot_code, quanti
         reason_code, comment = reasons.check(reasons.RECEPTION, reason_code, comment)
         block_reason = f"{reasons.RECEPTION_PREFIX} : {reasons.text(reasons.RECEPTION, reason_code, comment)}"
     occurred_at, late_reason_code, late_comment = check_entry_time(occurred_at, late_reason_code, late_comment)
-    site = default_site(site)
+    site = default_site(site, user)
     if not expiry_date and article.shelf_life_days and article.article_type != Article.Type.EMBALLAGE:
         # Fruit frais sans date sur l'etiquette : DDM calculee depuis la duree de vie de l'article.
         expiry_date = timezone.localtime(occurred_at).date() + datetime.timedelta(days=article.shelf_life_days)
@@ -358,6 +361,8 @@ def transfer_lot(*, tenant_id, user, lot_id, to_site, quantity=None, unit=None, 
     lot = _lock(lot_id)
     if lot.status == Lot.Status.DETRUIT:
         raise ValidationError({"lot": [f"Le lot {lot.code} est détruit."]})
+    if user.site_id and lot.site_id != user.site_id:
+        raise ValidationError({"lot": [f"Le lot {lot.code} n'est pas sur votre site : son site l'envoie."]})
     if to_site is None:
         raise ValidationError({"to_site": ["Choisissez l'usine d'arrivée."]})
     if lot.site_id == to_site.id:

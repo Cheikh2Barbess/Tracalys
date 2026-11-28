@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import { initialSite, SiteRef, withSite } from "@/components/SiteFilter";
 import { useSession } from "@/components/AppShell";
 import { Detail, DetailView, DataTable, round } from "@/components/Charts";
 import { errorText, unitLabel } from "@/components/Codes";
@@ -54,7 +55,7 @@ type StopRow = {
   stop_loss: number | null;
   declared_by: string | null;
 };
-type Base = { period: string; periods: Period[]; from: string; to: string; estimate_note: string };
+type Base = { period: string; periods: Period[]; from: string; to: string; estimate_note: string; site: SiteRef | null };
 type Level1 = Base & { products: ProductRow[]; biggest_gap: string | null; message: string };
 type Level2 = Base & { product: ProductRow; equipment: EquipmentRow[]; detail: Detail[]; planned_note: string; unequipped: number | null };
 type Level3 = Base & {
@@ -227,18 +228,20 @@ function GapView() {
   const equipment = params.get("equipment") || undefined;
   const [data, setData] = useState<Level1 | Level2 | Level3 | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [site, setSite] = useState<string | null>(null);
+  useEffect(() => setSite(initialSite()), []);
 
   useEffect(() => {
-    if (!me) return;
+    if (!me || site === null) return;
     const url = article ? (equipment ? `dashboard/gap/${article}/equipment/${equipment}/` : `dashboard/gap/${article}/`) : "dashboard/gap/";
     setData(null);
-    api<Level1 | Level2 | Level3>(`${url}?period=${period}`)
+    api<Level1 | Level2 | Level3>(withSite(`${url}?period=${period}`, site))
       .then((d) => {
         setData(d);
         setError(null);
       })
       .catch((e) => setError(errorText(e)));
-  }, [me, period, article, equipment]);
+  }, [me, period, article, equipment, site]);
 
   if (!me) return null;
   const product = data && "product" in data ? data.product : null;
@@ -264,6 +267,12 @@ function GapView() {
       </nav>
       <div className="dash-head">
         <h1>D&apos;où vient l&apos;écart à la cible ?</h1>
+        {data?.site && (
+          <span className="site-chip">
+            <Icon name="factory" size={16} />
+            {data.site.name}
+          </span>
+        )}
         {data && (
           <div className="tab-row" role="tablist" aria-label="Période">
             {data.periods.map((p) => (

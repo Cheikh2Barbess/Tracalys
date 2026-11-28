@@ -36,11 +36,14 @@ class ActionPermission(BasePermission):
         return has_role(request.user, *getattr(view, "write_roles", (R.ADMIN, R.PRODUCTION, R.QUALITE)))
 
 
-def _found(model, pk, field):
+def _found(model, pk, field, user=None):
+    """Objet lie a une action. Introuvable s'il est d'une autre entreprise (RLS) ou, pour un utilisateur
+    rattache a un site, d'un autre site (arret, equipement, lot)."""
     if pk is None:
         return None
     obj = model.objects.filter(pk=pk).first()
-    if obj is None:  # inexistant OU d'une autre entreprise (RLS)
+    if obj is None or (user is not None and user.site_id and hasattr(obj, "site_id")
+                       and obj.site_id != user.site_id):
         raise ValidationError({field: ["Introuvable."]})
     return obj
 
@@ -66,7 +69,7 @@ class ActionListView(TenantAPIView):
                                OpenApiParameter("mine", bool, description="Mes actions (responsable ou auteur)")])
     def get(self, request):
         found = selectors.actions(status=request.query_params.get("status", "open"), user=request.user,
-                                  mine=request.query_params.get("mine") in ("1", "true"))
+                                  mine=request.query_params.get("mine") in ("1", "true"), site_id=request.user.site_id)
         return Response(ActionSerializer([selectors.decorate(a) for a in found[:500]], many=True).data)
 
     @extend_schema(request=ActionCreateSerializer, responses={201: ActionSerializer})
@@ -78,8 +81,9 @@ class ActionListView(TenantAPIView):
             tenant_id=request.user.tenant_id, user=request.user, action_type=d["action_type"],
             subject_code=d["subject_code"], comment=d["comment"], priority=d["priority"], due_date=d["due_date"],
             responsible=_person(request, d.get("responsible")),
-            line_stop=_found(LineStop, d.get("line_stop"), "line_stop"),
-            equipment=_found(Equipment, d.get("equipment"), "equipment"), lot=_found(Lot, d.get("lot"), "lot"),
+            line_stop=_found(LineStop, d.get("line_stop"), "line_stop", request.user),
+            equipment=_found(Equipment, d.get("equipment"), "equipment", request.user),
+            lot=_found(Lot, d.get("lot"), "lot", request.user),
             article=_found(Article, d.get("article"), "article"), origin=d["origin"],
         )
         return _out(action, http.HTTP_201_CREATED)
@@ -93,7 +97,7 @@ class ActionDetailView(TenantAPIView):
 
     @extend_schema(responses={200: ActionSerializer})
     def get(self, request, action_id):
-        return Response(ActionSerializer(selectors.action_or_404(action_id)).data)
+        return Response(ActionSerializer(selectors.action_or_404(action_id, request.user)).data)
 
 
 class ActionCallView(TenantAPIView):
@@ -107,7 +111,8 @@ class ActionCallView(TenantAPIView):
         s = CallSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         action = services.call_from_post(tenant_id=request.user.tenant_id, user=request.user,
-                                         line_stop=_found(LineStop, s.validated_data["line_stop"], "line_stop"),
+                                         line_stop=_found(LineStop, s.validated_data["line_stop"], "line_stop",
+                                                          request.user),
                                          action_type=s.validated_data["action_type"])
         return _out(action, http.HTTP_201_CREATED)
 
@@ -134,7 +139,7 @@ class ActionAlertsView(TenantAPIView):
 
     @extend_schema(responses={200: dict})
     def get(self, request):
-        return Response(selectors.current_alerts())
+        return Response(selectors.current_alerts(site_id=request.user.site_id))
 
 
 class _ActionStepView(TenantAPIView):
@@ -147,7 +152,7 @@ class ActionAssignView(_ActionStepView):
 
     @extend_schema(request=AssignSerializer, responses={200: ActionSerializer})
     def post(self, request, action_id):
-        selectors.action_or_404(action_id)
+        selectors.action_or_404(action_id, request.user)
         s = AssignSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         d = s.validated_data
@@ -160,14 +165,14 @@ class ActionAssignView(_ActionStepView):
 class ActionStartView(_ActionStepView):
     @extend_schema(request=None, responses={200: ActionSerializer})
     def post(self, request, action_id):
-        selectors.action_or_404(action_id)
+        selectors.action_or_404(action_id, request.user)
         return _out(services.start_action(tenant_id=request.user.tenant_id, user=request.user, action_id=action_id))
 
 
 class ActionCloseView(_ActionStepView):
     @extend_schema(request=CloseSerializer, responses={200: ActionSerializer})
     def post(self, request, action_id):
-        selectors.action_or_404(action_id)
+        selectors.action_or_404(action_id, request.user)
         s = CloseSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         return _out(services.close_action(tenant_id=request.user.tenant_id, user=request.user, action_id=action_id,
@@ -180,7 +185,7 @@ class ActionCancelView(_ActionStepView):
 
     @extend_schema(request=CancelSerializer, responses={200: ActionSerializer})
     def post(self, request, action_id):
-        selectors.action_or_404(action_id)
+        selectors.action_or_404(action_id, request.user)
         s = CancelSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         return _out(services.cancel_action(tenant_id=request.user.tenant_id, user=request.user, action_id=action_id,

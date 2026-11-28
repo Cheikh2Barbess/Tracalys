@@ -48,19 +48,20 @@ def period_bounds(period, now):
 class Gap:
     """Faits d'une periode : cibles, reel, declarations par equipement, arrets. Lu une fois par appel."""
 
-    def __init__(self, period, now=None):
+    def __init__(self, period, now=None, site_id=None):
         self.period = period
         self.now = now or timezone.now()
+        self.site_id = site_id
         self.first, self.today, self.start = period_bounds(period, self.now)
-        self.targets = Targets(self.today)
+        self.targets = Targets(self.today, site_id=site_id)
         self.names = production_selectors.product_names()
-        self.runs = list(
-            ProductionRun.objects.filter(ended_at__gte=self.start, ended_at__lte=self.now, cancellation__isnull=True)
-            .select_related("output_lot__article", "equipment", "site")
-        )
+        runs = ProductionRun.objects.filter(ended_at__gte=self.start, ended_at__lte=self.now, cancellation__isnull=True)
+        if site_id:
+            runs = runs.filter(site_id=site_id)
+        self.runs = list(runs.select_related("output_lot__article", "equipment", "site"))
         self.stops = [production_selectors.decorate_stop(s, now=self.now, start=self.start, end=self.now)
                       for s in production_selectors.line_stops(start=self.start, end=self.now,
-                                                               include_cancelled=False)]
+                                                               include_cancelled=False, site_id=site_id)]
         by_equipment = defaultdict(list)
         for r in self.runs:
             if r.equipment_id:
@@ -160,15 +161,19 @@ def _periods():
     return [{"code": code, "label": label} for code, label in PERIODS.items()]
 
 
-def products(ctx_status, period):
-    """Niveau 1 : chaque produit avec une cible, le plus grand retard en premier."""
-    gap = Gap(period)
+def _site(site):
+    return {"id": str(site.id), "name": site.name} if site else None
+
+
+def products(ctx_status, period, site_id=None, site=None):
+    """Niveau 1 : chaque produit avec une cible, le plus grand retard en premier. `site_id` limite a un site."""
+    gap = Gap(period, site_id=site_id or (site.id if site else None))
     rows = [gap.product_row(a, ctx_status) for a in gap.target_articles()]
     rows = [r for r in rows if r["target"] is not None]
     rows.sort(key=lambda r: (r["gap"] if r["gap"] is not None else 0))
     behind = [r for r in rows if r["gap"] is not None and r["gap"] < 0]
     return {
-        "period": period, "periods": _periods(), "from": gap.first, "to": gap.today,
+        "period": period, "periods": _periods(), "from": gap.first, "to": gap.today, "site": _site(site),
         "products": rows, "biggest_gap": behind[0]["article_id"] if behind else None,
         "message": "" if rows else "Aucune cible sur cette période : saisissez les cibles (Tableau de bord, Cibles).",
         "estimate_note": ESTIMATE_NOTE,
@@ -186,10 +191,10 @@ def _step(code, label, value, *, total=False, estimate=False, note=""):
     return {"code": code, "label": label, "value": _num(value), "total": total, "estimate": estimate, "note": note}
 
 
-def product(ctx_status, period, article_id):
+def product(ctx_status, period, article_id, site=None):
     """Niveau 2 : cascade de l'ecart et equipements du produit."""
     article = _article_or_404(article_id)
-    gap = Gap(period)
+    gap = Gap(period, site_id=site.id if site else None)
     row = gap.product_row(article, ctx_status)
     equipment = gap.equipment_rows(article.id)
     unit = article.base_unit
@@ -228,7 +233,8 @@ def product(ctx_status, period, article_id):
                        "rows": [[r.output_lot.code, _fmt(r.output_quantity, unit), r.output_lot.get_status_display(),
                                  r.equipment.code if r.equipment else "Aucun"] for r in bad_lots]})
     return {
-        "period": period, "periods": _periods(), "from": gap.first, "to": gap.today, "product": row,
+        "period": period, "periods": _periods(), "from": gap.first, "to": gap.today, "site": _site(site),
+        "product": row,
         "equipment": equipment, "detail": detail, "estimate_note": ESTIMATE_NOTE, "planned_note": PLANNED_NOTE,
         "unequipped": _num(sum((r.output_quantity for r in runs if not r.equipment_id), Decimal("0"))),
     }
@@ -276,13 +282,13 @@ def pareto(stops, unit="h", **href_params):
                      for label, v in sorted(by_cause.items(), key=lambda kv: -kv[1])]}
 
 
-def equipment(ctx_status, period, article_id, equipment_id):
+def equipment(ctx_status, period, article_id, equipment_id, site=None):
     """Niveau 3 : un equipement pour un produit. Frise, Pareto, arrets avec le lot en cours et la perte estimee."""
     article = _article_or_404(article_id)
     found = Equipment.objects.filter(pk=equipment_id).select_related("site").first()
-    if found is None:
+    if found is None or (site is not None and found.site_id != site.id):
         raise Http404
-    gap = Gap(period)
+    gap = Gap(period, site_id=site.id if site else None)
     stops = [s for s in gap.stops if s.equipment_id == found.id]
     rows = []
     for s in stops:
@@ -295,7 +301,7 @@ def equipment(ctx_status, period, article_id, equipment_id):
             "declared_by": (s.user.get_full_name() or s.user.username) if s.user else None,
         })
     return {
-        "period": period, "periods": _periods(), "from": gap.first, "to": gap.today,
+        "period": period, "periods": _periods(), "from": gap.first, "to": gap.today, "site": _site(site),
         "product": gap.product_row(article, ctx_status),
         "equipment": {"id": str(found.id), "code": found.code, "name": found.name,
                       "site": found.site.name if found.site else None,

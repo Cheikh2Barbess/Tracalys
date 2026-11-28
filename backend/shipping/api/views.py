@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from catalog.models import Partner
+from core.sites import check_user_site, on_user_site, site_options
 from core.api import TenantAPIView
 from lots import reasons as lot_reasons
 from lots import selectors as lot_selectors
@@ -23,7 +24,7 @@ class ShipmentListView(TenantAPIView):
     @extend_schema(responses={200: ShipmentSerializer(many=True)})
     def get(self, request):
         """Dernieres expeditions (100). Filtre : ?container=MSCU..."""
-        qs = selectors.shipments(container=request.query_params.get("container"))
+        qs = on_user_site(selectors.shipments(container=request.query_params.get("container")), request.user)
         return Response(ShipmentSerializer(qs[:100], many=True).data)
 
     @extend_schema(request=ShipmentCreateSerializer, responses={201: ShipmentSerializer})
@@ -55,7 +56,9 @@ class ShipmentDetailView(TenantAPIView):
 
     @extend_schema(responses={200: ShipmentSerializer})
     def get(self, request, pk):
-        return Response(ShipmentSerializer(selectors.shipment_or_404(shipment_id=pk)).data)
+        shipment = selectors.shipment_or_404(shipment_id=pk)
+        check_user_site(request.user, shipment.site_id)
+        return Response(ShipmentSerializer(shipment).data)
 
 
 class ShipmentOptionsView(TenantAPIView):
@@ -66,7 +69,7 @@ class ShipmentOptionsView(TenantAPIView):
     @extend_schema(responses={200: dict})
     def get(self, request):
         lots = [
-            lot for lot in lot_selectors.lots(status=Lot.Status.DISPONIBLE).filter(balance__gt=0)
+            lot for lot in on_user_site(lot_selectors.lots(status=Lot.Status.DISPONIBLE), request.user).filter(balance__gt=0)
             .exclude(article__article_type="matiere").exclude(article__article_type="emballage")
             if not lot_services.is_expired(lot)
         ]
@@ -81,7 +84,7 @@ class ShipmentOptionsView(TenantAPIView):
         customers = Partner.objects.filter(is_customer=True, is_active=True).order_by("name")
         return Response({
             "customers": [{"id": str(c.id), "name": c.name, "city": c.city} for c in customers],
-            "sites": [{"id": str(s.id), "name": s.name} for s in Site.objects.order_by("name")],
+            "sites": site_options(request.user),
             "lots": rows,
             "late_reasons": lot_reasons.as_options(lot_reasons.LATE_ENTRY),
         })

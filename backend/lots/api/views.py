@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from catalog.models import Article, OrganicStatus, Parcel, Partner
 from lots.models import Lot
+from core.sites import check_user_site, on_user_site, site_options
 from core.api import TenantAPIView
 from lots import reasons, selectors, services
 from lots.api.serializers import (
@@ -54,7 +55,8 @@ class LotListView(TenantAPIView):
     )
     def get(self, request):
         p = request.query_params
-        qs = selectors.lots(article_id=p.get("article"), status=p.get("status"), search=p.get("search"))
+        qs = on_user_site(selectors.lots(article_id=p.get("article"), status=p.get("status"),
+                                         search=p.get("search")), request.user)
         return Response(LotSerializer(qs[:500], many=True).data)
 
 
@@ -114,7 +116,7 @@ class ReceptionOptionsView(TenantAPIView):
             "reversal_reasons": reasons.as_options(reasons.REVERSAL),
             "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
             "organic_statuses": [{"code": c, "label": label} for c, label in OrganicStatus.choices],
-            "sites": [{"id": str(site.id), "name": site.name} for site in Site.objects.order_by("name")],
+            "sites": site_options(request.user),
         })
 
 
@@ -123,7 +125,7 @@ class BlockLotView(TenantAPIView):
 
     @extend_schema(request=BlockSerializer, responses={200: LotDetailSerializer})
     def post(self, request, pk):
-        lot = selectors.lot_or_404(lot_id=pk)
+        lot = selectors.lot_to_act_on_or_404(user=request.user, lot_id=pk)
         serializer = BlockSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         services.block_lot(tenant_id=request.user.tenant_id, user=request.user, lot_id=lot.id,
@@ -140,6 +142,7 @@ class ReverseMovementView(TenantAPIView):
     @extend_schema(request=ReverseSerializer, responses={201: LotDetailSerializer})
     def post(self, request, pk):
         movement = selectors.movement_or_404(movement_id=pk)
+        check_user_site(request.user, movement.lot.site_id)
         if request.user.role == User.Role.OPERATEUR and movement.user_id != request.user.id:
             return Response({"detail": "Un opérateur ne peut annuler que ses propres saisies."}, status=403)
         serializer = ReverseSerializer(data=request.data)
@@ -244,7 +247,7 @@ class QualityCheckView(TenantAPIView):
 
     @extend_schema(request=QualityCheckCreateSerializer, responses={201: LotDetailSerializer})
     def post(self, request, pk):
-        lot = selectors.lot_or_404(lot_id=pk)
+        lot = selectors.lot_to_act_on_or_404(user=request.user, lot_id=pk)
         serializer = QualityCheckCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         services.record_quality_check(tenant_id=request.user.tenant_id, user=request.user, lot_id=lot.id,
@@ -273,14 +276,14 @@ class TransferListView(TenantAPIView):
 
     @extend_schema(responses={200: TransferSerializer(many=True)})
     def get(self, request):
-        return Response(TransferSerializer(selectors.transfers(), many=True).data)
+        return Response(TransferSerializer(selectors.transfers(user=request.user), many=True).data)
 
     @extend_schema(request=TransferCreateSerializer, responses={201: TransferSerializer})
     def post(self, request):
         serializer = TransferCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
-        lot = selectors.lot_or_404(lot_id=data.pop("lot"))
+        lot = selectors.lot_to_act_on_or_404(user=request.user, lot_id=data.pop("lot"))
         site = Site.objects.filter(pk=data.pop("to_site")).first()
         if site is None:
             raise ValidationError({"to_site": ["Introuvable."]})
@@ -297,7 +300,7 @@ class TransferOptionsView(TenantAPIView):
     def get(self, request):
         return Response({
             "sites": [{"id": str(s.id), "name": s.name} for s in Site.objects.order_by("name")],
-            "lots": LotSerializer(selectors.transferable_lots(), many=True).data,
+            "lots": LotSerializer(on_user_site(selectors.transferable_lots(), request.user), many=True).data,
             "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
         })
 
@@ -324,7 +327,7 @@ class ApprovalListView(TenantAPIView):
         data = serializer.validated_data
         # Lot d'un autre client : invisible (RLS), donc « introuvable ».
         lot = Lot.objects.filter(pk=data["lot"]).first()
-        if lot is None:
+        if lot is None or (request.user.site_id and lot.site_id != request.user.site_id):
             raise ValidationError({"lot": ["Lot introuvable."]})
         req = services.request_approval(
             tenant_id=request.user.tenant_id, user=request.user, lot_id=lot.id, action=data["action"],

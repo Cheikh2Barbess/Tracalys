@@ -220,6 +220,13 @@ def test_dashboards_tell_the_dried_fruit_story(demo):
     operator = tiles("demo.reception")
     assert operator["wip"]["value"] >= 1 and operator["approvals"]["value"] == 1
     assert not operator["my_entries"]["empty"]
+    # Deux usines : la tuile Sites les compare. Le chef d'equipe de l'usine Sud ne voit que son site.
+    assert boss["sites"]["value"] == 2
+    south = find_user_by_username("demo.sud")
+    data = client_for(south).get("/api/v1/dashboard/").json()
+    assert data["site_locked"] is True and data["site"]["name"] == "Usine Sud (démo)"
+    lots = client_for(south).get("/api/v1/lots/").json()
+    assert lots and {lot["site_name"] for lot in lots} == {"Usine Sud (démo)"}
 
 
 def test_reset_archives_the_old_demo_and_old_accounts_cannot_log_in(demo, tenant_a, admin_a):
@@ -236,7 +243,7 @@ def test_reset_archives_the_old_demo_and_old_accounts_cannot_log_in(demo, tenant
         # Rien n'est efface : les lots et le journal de l'ancienne demo restent, comptes desactives.
         assert Lot.objects.count() == old_lots
         assert not User.objects.filter(tenant_id=old_tenant_id, is_active=True).exists()
-        assert AuditLog.objects.filter(entity_type="tenants.user", new_values__is_active=False).count() == 4
+        assert AuditLog.objects.filter(entity_type="tenants.user", new_values__is_active=False).count() == 5  # les 5 comptes demo.*
         old_user = User.objects.get(pk=demo.pk)
     assert old_user.username.startswith("demo.direction.archive")
     assert not APIClient().login(username=old_user.username, password=PASSWORD)

@@ -40,14 +40,14 @@ def parse_month(value):
     return first
 
 
-def _context(user, first):
+def _context(user, first, site=None):
     """Contexte du tableau de bord borne au mois : du 1er a 0 h jusqu'a la fin du mois (ou maintenant)."""
     tz = timezone.get_current_timezone()
     last_day = first.replace(day=calendar.monthrange(first.year, first.month)[1])
     start = datetime.datetime.combine(first, datetime.time.min, tzinfo=tz)
     end = min(datetime.datetime.combine(last_day, datetime.time.max, tzinfo=tz), timezone.now())
     days = max(1, (end - start).days + (1 if (end - start).seconds else 0))
-    ctx = dashboard_selectors.Context(user=user, days=days, now=end)
+    ctx = dashboard_selectors.Context(user=user, days=days, now=end, site=site)
     ctx.start = start
     ctx.buckets = ctx._buckets()
     return ctx, start, end
@@ -76,7 +76,7 @@ def tables_of(details):
 def _targets_section(ctx, first, end):
     source = ("Cibles mensuelles (Tableau de bord, Cibles) comparées aux déclarations d'étape du mois qui produisent "
               "l'article, hors annulations. Mois en cours : cible à date.")
-    data = product_selectors.Targets(timezone.localdate())
+    data = product_selectors.Targets(timezone.localdate(), site_id=ctx.site_id)
     rows, real_total, target_total = [], Decimal("0"), Decimal("0")
     for a, article in sorted(data.articles.items(), key=lambda e: e[1].name):
         if data.monthly[a].get(first) is None:
@@ -104,9 +104,9 @@ def _targets_section(ctx, first, end):
     }
 
 
-def monthly_report(*, user, month=None):
+def monthly_report(*, user, month=None, site=None):
     first = parse_month(month)
-    ctx, start, end = _context(user, first)
+    ctx, start, end = _context(user, first, site)
     allowed = set(dashboard_selectors.ROLE_TILES.get(user.role, []))
     sections = []
     if "targets" in allowed:
@@ -127,16 +127,17 @@ def monthly_report(*, user, month=None):
         "from": start, "to": end, "complete": end.date() >= first.replace(
             day=calendar.monthrange(first.year, first.month)[1]),
         "generated_at": timezone.now(), "generated_by": user.get_full_name() or user.username, "company": tenant,
-        "sections": sections,
+        "site": dashboard_selectors.site_ref(site), "sites": dashboard_selectors.site_options(user),
+        "site_locked": bool(user.site_id), "sections": sections,
     }
 
 
-def tile_tables(*, user, code, days):
-    if code not in dashboard_selectors.ROLE_TILES.get(user.role, []):
+def tile_tables(*, user, code, days, site=None):
+    if code not in dashboard_selectors.role_tiles(user, site):
         raise ValidationError({"tile": ["Indicateur inconnu ou non visible pour votre rôle."]})
     if days not in dashboard_selectors.PERIODS:
         raise ValidationError({"days": [f"Période possible : {', '.join(map(str, dashboard_selectors.PERIODS))} jours."]})
-    ctx = dashboard_selectors.Context(user=user, days=days)
+    ctx = dashboard_selectors.Context(user=user, days=days, site=site)
     tile = dashboard_selectors.TILES[code](ctx)
     return [{"code": code, "title": tile["title"], "tables": tables_of(tile["detail"])}]
 

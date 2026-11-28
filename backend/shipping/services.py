@@ -82,7 +82,7 @@ def create_shipment(*, tenant_id, user, customer, lines, shipped_at=None, contai
         raise ValidationError(errors)
     shipped_at, late_reason_code, late_comment = lots.check_entry_time(shipped_at, late_reason_code, late_comment,
                                                                        field="shipped_at")
-    site = lots.default_site(site)
+    site = lots.default_site(site, user)
     for lot, _, _ in lines:
         if site is not None and lot.site_id and lot.site_id != site.id:
             raise ValidationError({"lines": [

@@ -10,7 +10,16 @@ import { ReactNode, createContext, useContext, useEffect, useRef, useState } fro
 import { Icon, IconName } from "@/components/Icon";
 import { api } from "@/lib/api";
 
-export type Me = { id: string; username: string; first_name?: string; last_name?: string; role: string; tenant_name: string };
+export type Me = {
+  id: string;
+  username: string;
+  first_name?: string;
+  last_name?: string;
+  role: string;
+  tenant_name: string;
+  // Site de rattachement : la personne ne voit que ce site (sauf tracabilite et rappel). Vide : toute l'entreprise.
+  site?: { id: string; name: string } | null;
+};
 
 // Nom affiche dans le bandeau : prenom et nom de la fiche, sinon l'identifiant.
 function displayName(me: Me) {
@@ -158,6 +167,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <span className="company">
             <Icon name="building-2" size={16} />
             {me.tenant_name}
+            {me.site && <span className="muted"> · {me.site.name}</span>}
           </span>
           <span className="spacer" />
           <span className="status" title={health ? `Service : ${health.status}, base de données : ${health.database}` : "Vérification..."}>

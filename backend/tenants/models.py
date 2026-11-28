@@ -69,6 +69,8 @@ class User(AbstractUser):
     job_title = models.CharField("poste", max_length=40, blank=True)
     job_title_other = models.CharField("poste (précision)", max_length=100, blank=True)
     phone = models.CharField("téléphone", max_length=30, blank=True)
+    # Site de rattachement : vide = toute l'entreprise. Rempli, l'utilisateur ne voit que ce site au tableau de bord.
+    site = models.ForeignKey("tenants.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     manager = models.ForeignKey(
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="reports", verbose_name="supérieur"
     )

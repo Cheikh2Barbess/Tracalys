@@ -25,6 +25,7 @@ type User = {
   role: string;
   role_label: string;
   manager: Manager | null;
+  site: { id: string; name: string } | null;
   is_active: boolean;
   last_login: string | null;
 };
@@ -49,6 +50,7 @@ function UserForm({
   users,
   jobs,
   roles,
+  sites,
   me,
   onDone,
 }: {
@@ -56,6 +58,7 @@ function UserForm({
   users: User[];
   jobs: Option[];
   roles: Option[];
+  sites: { id: string; name: string }[];
   me: Me;
   onDone: (message: string) => void;
 }) {
@@ -81,6 +84,7 @@ function UserForm({
       role: f.get("role"),
       manager: f.get("manager") || null,
     };
+    if (sites.length > 1) body.site = f.get("site") || null;
     if (!user) body.username = f.get("username");
     if (f.get("password")) body.password = f.get("password");
     if (user && !self) body.is_active = f.get("is_active") === "on";
@@ -159,6 +163,25 @@ function UserForm({
           ))}
         </select>
       </label>
+      {sites.length > 1 && (
+        <>
+          <label>
+            Site{" "}
+            <select name="site" defaultValue={user?.site?.id || ""}>
+              <option value="">Tous les sites</option>
+              {sites.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <small>
+            Rattachée à un site, la personne ne voit et ne saisit que pour ce site. La traçabilité et le rappel restent
+            sur toute l&apos;entreprise.
+          </small>
+        </>
+      )}
       <label>
         {user ? "Nouveau mot de passe (laisser vide pour ne pas changer)" : "Mot de passe"}{" "}
         <input name="password" type="password" autoComplete="new-password" required={!user} minLength={10} />
@@ -182,6 +205,7 @@ export default function Users() {
   const [users, setUsers] = useState<User[] | null>(null);
   const [jobs, setJobs] = useState<Option[]>([]);
   const [roles, setRoles] = useState<Option[]>([]);
+  const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -196,6 +220,7 @@ export default function Users() {
       setJobs(o.job_titles);
       setRoles(o.roles);
     }, () => undefined);
+    api<{ id: string; name: string }[]>("sites/").then(setSites, () => undefined);
     reload();
   }, [reload]);
 
@@ -227,6 +252,7 @@ export default function Users() {
           users={users}
           jobs={jobs}
           roles={roles}
+          sites={sites}
           me={me}
           onDone={(message) => {
             reload();
@@ -244,6 +270,7 @@ export default function Users() {
             <th>Poste</th>
             <th>Rôle</th>
             <th>Supérieur</th>
+            {sites.length > 1 && <th>Site</th>}
             <th>Coordonnées pro</th>
             <th>État</th>
             <th></th>
@@ -256,6 +283,7 @@ export default function Users() {
               <td>{u.job_title_label}</td>
               <td>{u.role_label}</td>
               <td>{u.manager ? who(u.manager) : ""}</td>
+              {sites.length > 1 && <td>{u.site ? u.site.name : "Tous"}</td>}
               <td>
                 {u.phone}
                 {u.phone && u.email && <br />}

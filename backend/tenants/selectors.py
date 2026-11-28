@@ -10,7 +10,7 @@ def users_of_tenant(*, tenant_id):
 
 
 def user_of_tenant_or_404(*, tenant_id, user_id):
-    user = users_of_tenant(tenant_id=tenant_id).select_related("manager").filter(pk=user_id).first()
+    user = users_of_tenant(tenant_id=tenant_id).select_related("manager", "site").filter(pk=user_id).first()
     if user is None:  # inexistant OU d'une autre entreprise
         raise Http404
     return user

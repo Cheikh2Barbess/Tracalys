@@ -9,6 +9,7 @@ import { round } from "@/components/Charts";
 import { errorText } from "@/components/Codes";
 import { Icon } from "@/components/Icon";
 import { Status, StatusBadge } from "@/components/Status";
+import { storedSite, withSite } from "@/components/SiteFilter";
 import { api } from "@/lib/api";
 
 type Tile = {
@@ -23,7 +24,7 @@ type Tile = {
   empty: boolean;
   last_entry: { at: string } | null;
 };
-type Dashboard = { generated_at: string; tiles: Tile[] };
+type Dashboard = { generated_at: string; tiles: Tile[]; site: { id: string; name: string } | null };
 
 const REFRESH_SECONDS = 60;
 
@@ -34,7 +35,7 @@ export default function GrandEcran() {
   const [now, setNow] = useState(() => new Date());
 
   const load = useCallback(() => {
-    api<Dashboard>("dashboard/?days=7")
+    api<Dashboard>(withSite("dashboard/?days=7", storedSite()))
       .then((d) => {
         setData(d);
         setError(null);
@@ -57,7 +58,10 @@ export default function GrandEcran() {
   return (
     <div className="tv">
       <header className="tv-head">
-        <strong>{me.tenant_name}</strong>
+        <strong>
+          {me.tenant_name}
+          {data?.site ? ` · ${data.site.name}` : ""}
+        </strong>
         <span className="tv-clock">{now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>
         <span className="muted">
           7 derniers jours · mis à jour à {data ? new Date(data.generated_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "..."}, toutes les minutes

@@ -21,6 +21,8 @@ from actions import selectors as action_selectors
 from catalog.models import Article, OrganicStatus, Parcel
 from core.sites import site_options  # noqa: F401 (reprise par les vues et le rapport)
 from dashboard import fictive_selectors, product_selectors, reliability_selectors, shift_selectors
+from dashboard.filters import FILTERABLE, TITLES, Filters
+from dashboard.filters import options as filter_options
 from dashboard.indicators import BAD, INFO, OK, STATUS_LABELS, THRESHOLDS, WARN, defaults, status_for, worst
 from dashboard.models import DashboardThreshold
 from lots import selectors as lot_selectors
@@ -122,10 +124,16 @@ def on_site(queryset, site_id, field="site_id"):
 class Context:
     """Donnees communes aux tuiles, lues une seule fois par affichage. `site` limite tout a un site (None = tous)."""
 
-    def __init__(self, *, user, days, now=None, site=None):
+    def __init__(self, *, user, days, now=None, site=None, filters=None):
         self.user, self.days = user, days
         self.site = site
         self.site_id = site.id if site else None
+        # Filtres du tableau de bord (produit = parcours, equipement, poste). Seules les tuiles de FILTERABLE
+        # les suivent : role_tiles masque les autres quand un filtre est actif.
+        filters = filters or Filters()
+        self.filters = filters
+        self.product, self.equipment, self.shift = filters.product, filters.equipment, filters.shift
+        self.product_articles = filters.product_articles
         self.now = now or timezone.now()
         self.today = timezone.localdate(self.now)
         self.start = self.now - datetime.timedelta(days=days)
@@ -194,19 +202,42 @@ class Context:
 
     # Donnees ---------------------------------------------------------------------
 
+    def keeps(self, article_id):
+        """Le filtre produit garde-t-il cet article ? (toujours vrai sans filtre produit)"""
+        return self.product_articles is None or article_id in self.product_articles
+
+    def _by_product(self, queryset, field):
+        if self.product_articles is None:
+            return queryset
+        return queryset.filter(**{f"{field}__in": self.product_articles})
+
     @cached_property
     def runs(self):
         found = production_selectors.runs(include_cancelled=False, site_id=self.site_id).filter(
             ended_at__gte=self.start, ended_at__lte=self.now)
+        found = self._by_product(found, "output_lot__article_id")
+        if self.equipment is not None:
+            found = found.filter(equipment_id=self.equipment.id)
+        if self.shift is not None:
+            found = found.filter(shift_code=self.shift)
         return [production_selectors.decorate(r) for r in found]
+
+    def stops(self):
+        """Arrets de ligne de la periode (hors annules), au site, a l'equipement et au poste filtres."""
+        found = production_selectors.line_stops(start=self.start, end=self.now, include_cancelled=False,
+                                                site_id=self.site_id, equipment_id=self.equipment.id
+                                                if self.equipment is not None else None)
+        if self.shift is not None:
+            found = found.filter(shift_code=self.shift)
+        return found
 
     @cached_property
     def receptions(self):
         """Receptions de matiere (hors emballages) sur la periode, sans les receptions annulees."""
         return list(
-            on_site(Movement.objects.filter(movement_type=Movement.Type.RECEPTION, occurred_at__gte=self.start,
-                                            occurred_at__lte=self.now, reversed_by__isnull=True),
-                    self.site_id, "lot__site_id")
+            self._by_product(on_site(Movement.objects.filter(
+                movement_type=Movement.Type.RECEPTION, occurred_at__gte=self.start, occurred_at__lte=self.now,
+                reversed_by__isnull=True), self.site_id, "lot__site_id"), "lot__article_id")
             .exclude(lot__article__article_type=Article.Type.EMBALLAGE)
             .select_related("lot__article", "lot__parcel", "lot__supplier", "user")
             .order_by("occurred_at")
@@ -215,8 +246,8 @@ class Context:
     @cached_property
     def checks(self):
         return list(
-            on_site(QualityCheck.objects.filter(checked_at__gte=self.start, checked_at__lte=self.now), self.site_id,
-                    "lot__site_id").select_related("lot__article")
+            self._by_product(on_site(QualityCheck.objects.filter(checked_at__gte=self.start, checked_at__lte=self.now),
+                                     self.site_id, "lot__site_id"), "lot__article_id").select_related("lot__article")
             .order_by("checked_at")
         )
 
@@ -232,8 +263,8 @@ class Context:
     def stock(self):
         """Lots disponibles ou bloques qui ont encore du stock, hors emballages (etat actuel)."""
         return list(
-            on_site(lot_selectors.lots(), self.site_id).filter(balance__gt=0,
-                                                               status__in=[Lot.Status.DISPONIBLE, Lot.Status.BLOQUE])
+            self._by_product(on_site(lot_selectors.lots(), self.site_id), "article_id").filter(
+                balance__gt=0, status__in=[Lot.Status.DISPONIBLE, Lot.Status.BLOQUE])
             .exclude(article__article_type=Article.Type.EMBALLAGE)
         )
 
@@ -386,7 +417,8 @@ def tile_shipped(ctx):
     source = "Expéditions enregistrées (écran Expéditions), hors lignes annulées."
     found = []
     for s in ctx.shipments:
-        lines = [line for line in s.lines.all() if not hasattr(line.movement, "reversed_by")]
+        lines = [line for line in s.lines.all() if not hasattr(line.movement, "reversed_by")
+                 and ctx.keeps(line.lot.article_id)]
         if lines:
             found.append((s, lines))
     if not found:
@@ -437,7 +469,13 @@ def tile_yields(ctx):
     for name, (inp, out) in per_article.items():
         if out:
             parts.append(f"{name} {_fmt(out * 100 / inp)} % ({_fmt(inp / out)} pour 1)")
-    _, totals = production_selectors.material_balance(date_from=_local_date(ctx.start), date_to=_local_date(ctx.now))
+    # Bilan par etape : il lit toute l'entreprise. Avec un filtre (site, produit, equipement, poste), on le
+    # recalcule sur les declarations filtrees plutot que de montrer un total qui aurait l'air filtre.
+    if ctx.filters.active or ctx.site_id:
+        totals = _step_totals(ctx.runs, ctx.step_order)
+    else:
+        _, totals = production_selectors.material_balance(date_from=_local_date(ctx.start),
+                                                          date_to=_local_date(ctx.now))
     steps = []
     for t in totals:
         step_rated = [r for r in rated if r.step == t["step"]]
@@ -463,6 +501,26 @@ def tile_yields(ctx):
                      f"{_fmt(r.yield_min_pct)} à {_fmt(r.yield_max_pct)} %"] for r in outside]),
         ],
     )
+
+
+def _step_totals(runs, order):
+    """Totaux par etape (memes champs que production_selectors.material_balance) sur des declarations deja
+    filtrees. Une etape qui melange des unites n'a pas de total."""
+    by_step = OrderedDict()
+    for r in sorted(runs, key=lambda r: order.get(r.step, 99)):
+        t = by_step.setdefault(r.step, {"step": r.step, "step_label": STEP_LABELS[r.step], "runs": 0,
+                                         "input_quantity": Decimal("0"), "output_quantity": Decimal("0"),
+                                         "deviations": 0, "units": set()})
+        t["runs"] += 1
+        t["input_quantity"] += r.input_quantity or Decimal("0")
+        t["output_quantity"] += r.output_quantity
+        t["units"].add(r.output_lot.article.base_unit)
+        t["deviations"] += r.yield_status in ("bas", "haut")
+    for t in by_step.values():
+        t["unit"] = t["units"].pop() if len(t["units"]) == 1 else ""
+        t["yield_pct"] = (t["output_quantity"] * 100 / t["input_quantity"]
+                          if t["unit"] and t["input_quantity"] else None)
+    return list(by_step.values())
 
 
 def _failed_criteria(check):
@@ -1018,8 +1076,24 @@ def default_days(role):
     return DEFAULT_DAYS.get(role, 365)
 
 
-def role_tiles(user, site=None):
-    """Tuiles du role. La comparaison des sites n'a de sens que sans filtre de site et avec au moins deux sites."""
+def role_tiles(user, site=None, filters=None):
+    """Tuiles du role. La comparaison des sites n'a de sens que sans filtre de site et avec au moins deux sites.
+    Avec un filtre produit, equipement ou poste : seulement les tuiles qui savent le suivre (FILTERABLE)."""
+    return visible_tiles(user, site, filters)[0]
+
+
+def visible_tiles(user, site=None, filters=None):
+    """(tuiles affichees, tuiles masquees par un filtre)."""
+    codes = _role_codes(user, site)
+    if filters is None or not filters.active:
+        return codes, []
+    keep = set(codes)
+    for name in filters.names():
+        keep &= FILTERABLE[name]
+    return [c for c in codes if c in keep], [c for c in codes if c not in keep]
+
+
+def _role_codes(user, site):
     codes = ROLE_TILES.get(user.role, [])
     if "sites" in codes and (site is not None or Site.objects.count() < 2):
         codes = [c for c in codes if c != "sites"]
@@ -1030,21 +1104,40 @@ def role_tiles(user, site=None):
     return codes
 
 
+def saved_views(user):
+    """Vues enregistrees de l'utilisateur (filtre explicite sur l'auteur : jamais celles d'un collegue)."""
+    from dashboard.models import SavedView
+
+    return list(SavedView.objects.filter(user=user).order_by("-is_default", "label"))
+
+
+def saved_view_or_404(user, view_id):
+    from dashboard.models import SavedView
+
+    view = SavedView.objects.filter(user=user, pk=view_id).first()
+    if view is None:
+        raise Http404
+    return view
+
+
 def options():
     """Options d'affichage reglees par l'Admin (sans ligne : desactivee)."""
     return {"fictive": fictive_selectors.enabled()}
 
 
-def dashboard(*, user, days=None, now=None, site=None):
+def dashboard(*, user, days=None, now=None, site=None, filters=None):
     days = days or default_days(user.role)
-    ctx = Context(user=user, days=days, now=now, site=site)
-    tiles = [TILES[code](ctx) for code in role_tiles(user, site)]
+    filters = filters or Filters()
+    ctx = Context(user=user, days=days, now=now, site=site, filters=filters)
+    shown, hidden = visible_tiles(user, site, filters)
+    tiles = [TILES[code](ctx) for code in shown]
     entries = reliability_selectors.last_entries()
     for tile in tiles:
         tile["last_entry"] = reliability_selectors.last_entry_for(tile["code"], entries)
     # Comparaison : meme calcul sur la periode juste avant (meme duree). Seulement pour les tuiles « sur la
     # periode » : un etat actuel (stock, lots bloques) n'a pas d'historique stocke, donc pas de comparaison.
-    previous_ctx = Context(user=user, days=days, now=ctx.now - datetime.timedelta(days=days), site=site)
+    previous_ctx = Context(user=user, days=days, now=ctx.now - datetime.timedelta(days=days), site=site,
+                           filters=filters)
     for tile in tiles:
         if tile["scope"] == "period" and not tile["empty"] and not tile.get("no_compare"):
             before = TILES[tile["code"]](previous_ctx)
@@ -1059,5 +1152,8 @@ def dashboard(*, user, days=None, now=None, site=None):
         "generated_at": ctx.now,
         "granularity": ctx.granularity,
         "fictive": any(t.get("fictive") for t in tiles),
+        "filters": filters.as_dict(),
+        "filter_options": filter_options(site),
+        "hidden_tiles": [{"code": c, "title": TITLES.get(c, c)} for c in hidden],
         "tiles": tiles,
     }

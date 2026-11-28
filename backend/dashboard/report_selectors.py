@@ -132,13 +132,14 @@ def monthly_report(*, user, month=None, site=None):
     }
 
 
-def tile_tables(*, user, code, days, site=None):
-    # Les tuiles fictives (groupe C) ne sortent jamais de l'ecran : pas d'export de chiffres inventes.
-    if code.startswith("fx_") or code not in dashboard_selectors.role_tiles(user, site):
+def tile_tables(*, user, code, days, site=None, filters=None):
+    # Les tuiles fictives (groupe C) ne sortent jamais de l'ecran : pas d'export de chiffres inventes. Une tuile
+    # masquee par un filtre ne s'exporte pas non plus.
+    if code.startswith("fx_") or code not in dashboard_selectors.role_tiles(user, site, filters):
         raise ValidationError({"tile": ["Indicateur inconnu ou non visible pour votre rôle."]})
     if days not in dashboard_selectors.PERIODS:
         raise ValidationError({"days": [f"Période possible : {', '.join(map(str, dashboard_selectors.PERIODS))} jours."]})
-    ctx = dashboard_selectors.Context(user=user, days=days, site=site)
+    ctx = dashboard_selectors.Context(user=user, days=days, site=site, filters=filters)
     tile = dashboard_selectors.TILES[code](ctx)
     return [{"code": code, "title": tile["title"], "tables": tables_of(tile["detail"])}]
 

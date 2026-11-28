@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
@@ -82,3 +83,32 @@ class DashboardOption(TenantModel):
 
     def __str__(self):
         return self.code
+
+
+class SavedView(TenantModel):
+    """Vue enregistree du tableau de bord : une combinaison de filtres d'un utilisateur, sous un nom construit a
+    partir des filtres (pas de texte libre). Une seule vue par defaut par utilisateur : le tableau de bord s'ouvre
+    dessus. Preference personnelle : son auteur la supprime quand il veut."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    label = models.CharField("nom", max_length=200)
+    days = models.PositiveIntegerField("période (jours)")
+    site = models.ForeignKey("tenants.Site", on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    product = models.ForeignKey("production.ProductRoute", on_delete=models.CASCADE, null=True, blank=True,
+                                related_name="+")
+    equipment = models.ForeignKey("production.Equipment", on_delete=models.CASCADE, null=True, blank=True,
+                                  related_name="+")
+    shift_code = models.CharField("poste", max_length=20, blank=True)
+    is_default = models.BooleanField("par défaut", default=False)
+
+    class Meta:
+        verbose_name = "vue enregistrée du tableau de bord"
+        constraints = [
+            models.UniqueConstraint(fields=["user", "days", "site", "product", "equipment", "shift_code"],
+                                    nulls_distinct=False, name="savedview_unique_combination"),
+            models.UniqueConstraint(fields=["user"], condition=models.Q(is_default=True),
+                                    name="savedview_one_default_per_user"),
+        ]
+
+    def __str__(self):
+        return self.label

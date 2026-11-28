@@ -9,6 +9,8 @@ export type Run = {
   step: string;
   step_label: string;
   equipment_code: string | null;
+  shift?: string;
+  shift_label?: string;
   equipment_name: string | null;
   site_name: string | null;
   output_lot_code: string;

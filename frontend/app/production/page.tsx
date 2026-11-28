@@ -62,6 +62,8 @@ type Options = {
   waste_reasons: Option[];
   late_reasons: Option[];
   cancel_reasons: Option[];
+  shifts: Option[];
+  current_shift: string;
 };
 // Equipements proposes pour chaque etape (les equipements « Autre » sont toujours proposes).
 const STEP_EQUIPMENT: Record<string, string[]> = {
@@ -95,6 +97,8 @@ function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run)
   const [outUnit, setOutUnit] = useState("");
   const [waste, setWaste] = useState("");
   const [siteId, setSiteId] = useState("");
+  // Poste : celui de maintenant est pre-rempli (une saisie de moins). Vide = deduit de l'heure de debut.
+  const [shift, setShift] = useState(options.current_shift || "");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
@@ -145,6 +149,7 @@ function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run)
       ...lateFields(form),
     };
     if (siteId) payload.site = siteId;
+    if (shift) payload.shift = shift;
     if (num(waste) > 0) {
       payload.waste_quantity = String(num(waste));
       payload.waste_code = form.get("waste_code");
@@ -231,6 +236,19 @@ function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run)
               ))}
             </select>
           </label>
+          {options.shifts.length > 0 && (
+            <label>
+              Poste{" "}
+              <select value={shift} onChange={(e) => setShift(e.target.value)} style={big}>
+                <option value="">(selon l&apos;heure de début)</option>
+                {options.shifts.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {needsSite && (
             <label>
               Site{" "}
@@ -501,6 +519,12 @@ export default function Production() {
                 </td>
                 <td>
                   {r.step_label}
+                  {r.shift_label && (
+                    <>
+                      <br />
+                      <small className="muted">Poste : {r.shift_label}</small>
+                    </>
+                  )}
                   {r.equipment_code && (
                     <>
                       <br />

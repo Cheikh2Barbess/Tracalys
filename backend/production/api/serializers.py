@@ -19,6 +19,21 @@ class EquipmentSerializer(serializers.ModelSerializer):
         validators = []
 
 
+class ShiftLabelMixin(serializers.Serializer):
+    """Poste d'une declaration ou d'un arret, avec ses heures (libelles lus une fois par reponse)."""
+
+    shift = serializers.CharField(source="shift_code")
+    shift_label = serializers.SerializerMethodField()
+
+    def get_shift_label(self, obj):
+        from production.selectors import shift_labels
+
+        root = self.root
+        if not hasattr(root, "_shift_labels"):
+            root._shift_labels = shift_labels()
+        return root._shift_labels.get(obj.shift_code, "") if obj.shift_code else ""
+
+
 class RunInputWriteSerializer(serializers.Serializer):
     lot = serializers.UUIDField()
     quantity = serializers.DecimalField(max_digits=15, decimal_places=3, help_text="Unité de base du lot (kg...)")
@@ -44,6 +59,8 @@ class RunCreateSerializer(serializers.Serializer):
     late_reason_code = serializers.ChoiceField(choices=list(lot_reasons.LATE_ENTRY), required=False, allow_blank=True,
                                                default="")
     late_comment = serializers.CharField(required=False, allow_blank=True, default="")
+    shift = serializers.CharField(max_length=20, required=False, allow_blank=True, default="",
+                                  help_text="Code du poste. Vide : le poste actif qui contient le début.")
 
 
 class RunInputSerializer(serializers.Serializer):
@@ -57,7 +74,7 @@ class RunInputSerializer(serializers.Serializer):
     quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
 
 
-class RunSerializer(serializers.Serializer):
+class RunSerializer(ShiftLabelMixin):
     id = serializers.UUIDField()
     step = serializers.CharField()
     step_label = serializers.CharField(source="get_step_display")
@@ -197,6 +214,8 @@ class StopCreateSerializer(serializers.Serializer):
     started_at = serializers.DateTimeField(required=False, allow_null=True,
                                            help_text="Vide : maintenant (l'arret commence au moment de la saisie).")
     ended_at = serializers.DateTimeField(required=False, allow_null=True, help_text="Vide : arret en cours.")
+    shift = serializers.CharField(max_length=20, required=False, allow_blank=True, default="",
+                                  help_text="Code du poste. Vide : le poste actif qui contient le début.")
 
 
 class StopEndSerializer(serializers.Serializer):
@@ -208,7 +227,7 @@ class StopCancelSerializer(serializers.Serializer):
     comment = serializers.CharField(required=False, allow_blank=True, default="")
 
 
-class StopSerializer(serializers.Serializer):
+class StopSerializer(ShiftLabelMixin):
     id = serializers.UUIDField()
     equipment_id = serializers.UUIDField()
     equipment_code = serializers.CharField(source="equipment.code")
@@ -230,3 +249,59 @@ class StopSerializer(serializers.Serializer):
             return None
         return {"at": stop.cancelled_at, "by": stop.cancelled_by.username if stop.cancelled_by else None,
                 "reason_code": stop.cancel_reason_code, "reason": stop.cancel_reason}
+
+
+# Postes et passation ------------------------------------------------------------------------------------------
+
+class ShiftRowSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=20)
+    is_active = serializers.BooleanField()
+    start = serializers.TimeField(required=False, allow_null=True)
+    end = serializers.TimeField(required=False, allow_null=True)
+
+
+class ShiftConfigureSerializer(serializers.Serializer):
+    shifts = ShiftRowSerializer(many=True)
+
+
+class HandoverPointWriteSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=40)
+    lot = serializers.UUIDField(required=False, allow_null=True)
+    equipment = serializers.UUIDField(required=False, allow_null=True)
+    comment = serializers.CharField(required=False, allow_blank=True, default="", max_length=500)
+
+
+class HandoverCreateSerializer(serializers.Serializer):
+    shift = serializers.CharField(max_length=20)
+    shift_date = serializers.DateField(required=False, allow_null=True,
+                                       help_text="Jour où le poste a commencé. Vide : le dernier poste commencé.")
+    site = serializers.UUIDField(required=False, allow_null=True)
+    points = HandoverPointWriteSerializer(many=True)
+
+
+class HandoverSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    shift = serializers.CharField(source="shift_code")
+    shift_label = serializers.CharField()
+    shift_start = serializers.DateTimeField()
+    shift_end = serializers.DateTimeField()
+    site = serializers.SerializerMethodField()
+    author = serializers.CharField(source="user.username", default=None)
+    author_name = serializers.SerializerMethodField()
+    created_at = serializers.DateTimeField()
+    points = serializers.JSONField()
+    summary = serializers.JSONField()
+    acknowledged = serializers.SerializerMethodField()
+
+    def get_site(self, h):
+        return {"id": str(h.site_id), "name": h.site.name} if h.site_id else None
+
+    def get_author_name(self, h):
+        return (h.user.get_full_name() or h.user.username) if h.user else None
+
+    def get_acknowledged(self, h):
+        ack = getattr(h, "ack", None)
+        if ack is None:
+            return None
+        return {"by": ack.user.username if ack.user else None,
+                "name": (ack.user.get_full_name() or ack.user.username) if ack.user else None, "at": ack.created_at}

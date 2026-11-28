@@ -14,7 +14,7 @@ import { api } from "@/lib/api";
 
 type Cause = Option & { planned: boolean };
 type Equipment = { id: string; code: string; name: string; site_name: string | null };
-type Options = { causes: Cause[]; cancel_reasons: Option[]; equipment: Equipment[] };
+type Options = { causes: Cause[]; cancel_reasons: Option[]; equipment: Equipment[]; shifts: Option[]; current_shift: string };
 type Stop = {
   id: string;
   equipment_code: string;
@@ -27,6 +27,7 @@ type Stop = {
   cause_code: string;
   cause_label: string;
   planned: boolean;
+  shift_label: string;
   username: string | null;
   ended_by: string | null;
   cancelled: { at: string; by: string | null; reason: string } | null;
@@ -92,6 +93,7 @@ function Arrets() {
       cause_code: form.get("cause_code"),
       comment: form.get("comment") || "",
     };
+    if (form.get("shift")) payload.shift = form.get("shift");
     if (mode === "past") {
       payload.started_at = toIso(form.get("started_at"));
       payload.ended_at = toIso(form.get("ended_at"));
@@ -236,6 +238,19 @@ function Arrets() {
               <input type="radio" checked={mode === "past"} onChange={() => setMode("past")} /> Arrêt déjà terminé
             </label>
           </div>
+          {options.shifts.length > 0 && (
+            <label>
+              Poste{" "}
+              <select name="shift" defaultValue={options.current_shift || ""} style={big}>
+                <option value="">(selon l&apos;heure de début)</option>
+                {options.shifts.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {mode === "past" && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
               <label>
@@ -315,7 +330,15 @@ function Arrets() {
                       )}
                     </td>
                     <td>{s.planned ? "Planifié" : "Non planifié"}</td>
-                    <td>{s.username || "Inconnu"}</td>
+                    <td>
+                      {s.username || "Inconnu"}
+                      {s.shift_label && (
+                        <>
+                          <br />
+                          <small className="muted">{s.shift_label}</small>
+                        </>
+                      )}
+                    </td>
                     {canCancel && (
                       <td>
                         {!s.cancelled &&

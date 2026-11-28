@@ -8,7 +8,7 @@ l'entree du lot, saisie tardive justifiee. Le rendement hors fourchette est sign
 import datetime
 from decimal import Decimal
 
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
@@ -28,9 +28,13 @@ from production.models import (
     ProductRoute,
     RouteArticle,
     RouteStep,
+    HandoverAck,
     RunCancellation,
+    ShiftHandover,
+    ShiftSetting,
     StepSetting,
 )
+from production import shifts as shift_catalog
 
 ORGANIC_LABEL = dict(OrganicStatus.choices)
 
@@ -108,15 +112,16 @@ def _run_values(run):
         "input_quantity": str(run.input_quantity), "output_quantity": str(run.output_quantity),
         "waste_quantity": str(run.waste_quantity), "waste_code": run.waste_code,
         "started_at": run.started_at.isoformat(), "ended_at": run.ended_at.isoformat(),
-        "late_reason_code": run.late_reason_code,
+        "late_reason_code": run.late_reason_code, "shift_code": run.shift_code,
     }
 
 
 @transaction.atomic
 def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantity, output_unit=None, equipment=None,
                 site=None, started_at=None, ended_at=None, waste_quantity=None, waste_code="", waste_comment="",
-                date_type="", expiry_date=None, late_reason_code="", late_comment=""):
-    """Declare une etape. `inputs` = liste de (lot, quantite en unite de base du lot)."""
+                date_type="", expiry_date=None, late_reason_code="", late_comment="", shift=""):
+    """Declare une etape. `inputs` = liste de (lot, quantite en unite de base du lot). `shift` : code du poste,
+    vide = le poste actif qui contient le debut."""
     errors = {}
     if step not in ProductionRun.Step.values:
         errors["step"] = ["Choisissez une étape de la liste."]
@@ -145,6 +150,7 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
     started_at = started_at or ended_at
     if started_at > ended_at:
         raise ValidationError({"started_at": ["Le début doit précéder la fin."]})
+    shift = resolve_shift(shift, started_at)
     if equipment is not None and equipment.site_id:
         if site is not None and site.id != equipment.site_id:
             raise ValidationError({"equipment": ["Cet équipement est sur un autre site."]})
@@ -200,7 +206,7 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
         input_quantity=mass_in, output_quantity=output_base, waste_quantity=waste, waste_code=waste_code,
         waste_comment=waste_comment, yield_min_pct=output_article.yield_min_pct,
         yield_max_pct=output_article.yield_max_pct, started_at=started_at, ended_at=ended_at, user=user,
-        late_reason_code=late_reason_code, late_comment=late_comment,
+        late_reason_code=late_reason_code, late_comment=late_comment, shift_code=shift,
     )
     for lot, qty in locked:
         movement = lots.record_exit(
@@ -513,7 +519,7 @@ def _stop_values(stop):
     return {
         "equipment_id": str(stop.equipment_id), "cause_code": stop.cause_code, "comment": stop.comment,
         "started_at": stop.started_at.isoformat(), "ended_at": stop.ended_at.isoformat() if stop.ended_at else None,
-        "cancel_reason_code": stop.cancel_reason_code,
+        "cancel_reason_code": stop.cancel_reason_code, "shift_code": stop.shift_code,
     }
 
 
@@ -536,7 +542,7 @@ def _check_overlap(stop_equipment_id, started_at, ended_at, exclude_id=None):
 
 
 @transaction.atomic
-def declare_stop(*, tenant_id, user, equipment, cause_code, comment="", started_at=None, ended_at=None):
+def declare_stop(*, tenant_id, user, equipment, cause_code, comment="", started_at=None, ended_at=None, shift=""):
     """Declare un arret : en cours (sans fin) ou deja termine (debut et fin). Cause dans la liste fermee."""
     cause_code, comment = lot_reasons.check(reasons.STOP_CAUSES, cause_code, comment, field="cause_code")
     if not equipment.is_active:
@@ -549,12 +555,13 @@ def declare_stop(*, tenant_id, user, equipment, cause_code, comment="", started_
         _check_not_future(ended_at, "ended_at")
         if ended_at < started_at:
             raise ValidationError({"ended_at": ["La fin doit être après le début."]})
+    shift = resolve_shift(shift, started_at)
     # Verrou sur l'equipement : deux declarations simultanees du meme arret ne passent pas toutes les deux.
     Equipment.objects.select_for_update().filter(pk=equipment.pk).first()
     _check_overlap(equipment.pk, started_at, ended_at)
     stop = LineStop.objects.create(
         tenant_id=tenant_id, equipment=equipment, site=equipment.site, started_at=started_at, ended_at=ended_at,
-        cause_code=cause_code, comment=comment, user=user, ended_by=user if ended_at else None,
+        cause_code=cause_code, comment=comment, user=user, ended_by=user if ended_at else None, shift_code=shift,
     )
     record_audit(tenant_id=tenant_id, user=user, action="create", entity=stop, new_values=_stop_values(stop))
     publish_event(tenant_id=tenant_id, event_type="production.stop_declared",
@@ -607,3 +614,178 @@ def cancel_stop(*, tenant_id, user, stop_id, reason_code, comment=""):
     publish_event(tenant_id=tenant_id, event_type="production.stop_cancelled",
                   payload={"stop_id": str(stop.id), "reason_code": reason_code})
     return stop
+
+
+# Postes et passation ------------------------------------------------------------------------------------------
+
+def resolve_shift(code, moment):
+    """Poste d'une saisie : celui choisi (doit etre actif), sinon le poste actif qui contient ce moment."""
+    from production.selectors import active_shifts, shift_at
+
+    active = active_shifts()
+    if not code:
+        return shift_at(moment, active)
+    if not active:
+        raise ValidationError({"shift": ["Aucun poste n'est actif pour votre entreprise (réglage des postes)."]})
+    if code not in {r["code"] for r in active}:
+        raise ValidationError({"shift": ["Choisissez un poste actif de la liste."]})
+    return code
+
+
+def _shift_values(setting):
+    return {"code": setting.code, "is_active": setting.is_active, "start": setting.start_time.strftime("%H:%M"),
+            "end": setting.end_time.strftime("%H:%M")}
+
+
+@transaction.atomic
+def configure_shifts(*, tenant_id, user, shifts):
+    """Active ou desactive des postes et regle leurs heures. `shifts` = liste de {"code", "is_active", "start",
+    "end"} (heures facultatives : sans heure, celle deja reglee ou la valeur par defaut)."""
+    codes = [s["code"] for s in shifts]
+    if not shifts:
+        raise ValidationError({"shifts": ["Aucun changement."]})
+    if len(set(codes)) != len(codes):
+        raise ValidationError({"shifts": ["Un même poste apparaît deux fois."]})
+    unknown = [c for c in codes if c not in shift_catalog.BY_CODE]
+    if unknown:
+        raise ValidationError({"shifts": [f"Poste inconnu : {', '.join(unknown)}."]})
+    existing = {s.code: s for s in ShiftSetting.objects.select_for_update()}
+    changes = {}
+    for row in shifts:
+        code, item = row["code"], shift_catalog.BY_CODE[row["code"]]
+        setting = existing.get(code)
+        start = row.get("start") or (setting.start_time if setting else item["start"])
+        end = row.get("end") or (setting.end_time if setting else item["end"])
+        if start == end:
+            raise ValidationError({"shifts": [f"{item['name']} : le début et la fin ne peuvent pas être égaux."]})
+        is_active = bool(row["is_active"])
+        if setting is None:
+            setting = ShiftSetting.objects.create(tenant_id=tenant_id, code=code, is_active=is_active,
+                                                  start_time=start, end_time=end)
+            record_audit(tenant_id=tenant_id, user=user, action="create", entity=setting,
+                         new_values=_shift_values(setting))
+            changes[code] = _shift_values(setting)
+            continue
+        old = _shift_values(setting)
+        setting.is_active, setting.start_time, setting.end_time = is_active, start, end
+        if _shift_values(setting) != old:
+            setting.save(update_fields=["is_active", "start_time", "end_time", "updated_at"])
+            record_audit(tenant_id=tenant_id, user=user, action="update", entity=setting, old_values=old,
+                         new_values=_shift_values(setting))
+            changes[code] = _shift_values(setting)
+    if changes:
+        publish_event(tenant_id=tenant_id, event_type="production.shifts_configured", payload={"changes": changes})
+
+
+MAX_POINTS = 20
+
+
+def _clean_points(points):
+    """Points codes de la passation. `points` = liste de {"code", "lot", "equipment", "comment"} (objets deja
+    trouves par la vue). Renvoie les points a enregistrer, avec leur libelle."""
+    if not points:
+        raise ValidationError({"points": ["Ajoutez au moins un point (ou « Rien à signaler »)."]})
+    if len(points) > MAX_POINTS:
+        raise ValidationError({"points": [f"{MAX_POINTS} points au maximum."]})
+    codes = [p["code"] for p in points]
+    unknown = [c for c in codes if c not in shift_catalog.POINTS]
+    if unknown:
+        raise ValidationError({"points": ["Choisissez les points dans la liste."]})
+    if shift_catalog.NOTHING in codes and len(codes) > 1:
+        raise ValidationError({"points": ["« Rien à signaler » ne va pas avec d'autres points."]})
+    cleaned = []
+    for p in points:
+        item = shift_catalog.POINTS[p["code"]]
+        lot, equipment, comment = p.get("lot"), p.get("equipment"), (p.get("comment") or "").strip()
+        if item["needs"] == "lot" and lot is None:
+            raise ValidationError({"points": [f"{item['label']} : choisissez le lot."]})
+        if item["needs"] == "equipment" and equipment is None:
+            raise ValidationError({"points": [f"{item['label']} : choisissez l'équipement."]})
+        if item["needs"] == "comment" and not comment:
+            raise ValidationError({"points": ["« Autre » : précisez."]})
+        if p["code"] == lot_reasons.OTHER:
+            text = f"Autre : {comment}"
+        else:
+            target = (f"{equipment.code} ({equipment.name})" if equipment is not None else
+                      lot.code if lot is not None else "")
+            text = f"{item['label']} : {target}" if target else item["label"]
+            if comment:
+                text = f"{text}. {comment}"
+        cleaned.append({
+            "code": p["code"], "label": text, "comment": comment,
+            "lot_id": str(lot.id) if lot is not None else None, "lot_code": lot.code if lot is not None else None,
+            "equipment_id": str(equipment.id) if equipment is not None else None,
+            "equipment_code": equipment.code if equipment is not None else None,
+        })
+    return cleaned
+
+
+def _last_window(row, now):
+    """Le dernier poste `row` commence (au plus tard maintenant)."""
+    day = timezone.localdate(now)
+    begin, end = shift_catalog.window(row["start_time"], row["end_time"], day)
+    if begin > now:
+        begin, end = shift_catalog.window(row["start_time"], row["end_time"], day - datetime.timedelta(days=1))
+    return begin, end
+
+
+@transaction.atomic
+def create_handover(*, tenant_id, user, shift, points, shift_date=None, site=None):
+    """Passation de poste : l'equipe sortante laisse des points codes, Tracalys joint le resume fige du poste."""
+    from production.selectors import active_shifts, shift_summary
+
+    row = next((r for r in active_shifts() if r["code"] == shift), None)
+    if row is None:
+        raise ValidationError({"shift": ["Choisissez un poste actif de la liste."]})
+    now = timezone.now()
+    if shift_date:
+        begin, end = shift_catalog.window(row["start_time"], row["end_time"], shift_date)
+        if begin > now:
+            raise ValidationError({"shift_date": ["Ce poste n'a pas encore commencé."]})
+    else:
+        begin, end = _last_window(row, now)
+    site = lots.default_site(site, user)
+    for p in points:
+        for obj in (p.get("lot"), p.get("equipment")):
+            if obj is not None and user.site_id and obj.site_id != user.site_id:
+                raise ValidationError({"points": [f"{obj.code} n'est pas sur votre site."]})
+    cleaned = _clean_points(points)
+    handover = ShiftHandover.objects.create(
+        tenant_id=tenant_id, site=site, shift_code=shift, shift_label=row["label"], shift_start=begin,
+        shift_end=end, points=cleaned, summary=shift_summary(start=begin, end=end, site_id=site.id if site else None,
+                                                             now=now),
+        user=user,
+    )
+    record_audit(tenant_id=tenant_id, user=user, action="create", entity=handover, new_values={
+        "shift_code": shift, "shift_start": begin.isoformat(), "site_id": str(site.id) if site else None,
+        "points": [p["code"] for p in cleaned],
+    })
+    publish_event(tenant_id=tenant_id, event_type="production.handover_created", payload={
+        "handover_id": str(handover.id), "shift_code": shift, "site_id": str(site.id) if site else None,
+        "points": [p["code"] for p in cleaned],
+    })
+    return handover
+
+
+@transaction.atomic
+def acknowledge_handover(*, tenant_id, user, handover_id):
+    """L'equipe entrante prend connaissance de la passation : une seule fois, pas par son auteur."""
+    # Table en insertion seule : pas de verrou (SELECT FOR UPDATE demande le droit de modifier). L'unicite de la
+    # prise de connaissance tient a la contrainte de la base.
+    handover = ShiftHandover.objects.get(pk=handover_id)
+    if handover.user_id == user.id:
+        raise ValidationError({"handover": ["Vous avez écrit cette passation : l'équipe suivante en prend "
+                                            "connaissance."]})
+    already = ValidationError({"handover": ["Cette passation a déjà été lue par l'équipe suivante."]})
+    if HandoverAck.objects.filter(handover=handover).exists():
+        raise already
+    try:
+        with transaction.atomic():
+            ack = HandoverAck.objects.create(tenant_id=tenant_id, handover=handover, user=user)
+    except IntegrityError:
+        raise already
+    record_audit(tenant_id=tenant_id, user=user, action="create", entity=ack,
+                 new_values={"handover_id": str(handover.id)})
+    publish_event(tenant_id=tenant_id, event_type="production.handover_acknowledged",
+                  payload={"handover_id": str(handover.id)})
+    return ack

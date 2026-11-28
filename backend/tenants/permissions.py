@@ -158,3 +158,15 @@ class ShippingPermission(BasePermission):
         if request.method in SAFE_METHODS:
             return has_role(request.user, R.ADMIN, R.QUALITE, R.PRODUCTION, R.LECTURE)
         return has_role(request.user, R.ADMIN, R.PRODUCTION)
+
+
+class HandoverPermission(BasePermission):
+    """Passation de poste : lecture pour tous les roles. Ecriture et prise de connaissance : Admin, Production,
+    Qualite, Operateur."""
+
+    message = "Votre rôle ne permet pas d'écrire une passation de poste."
+
+    def has_permission(self, request, view):
+        if request.method in SAFE_METHODS:
+            return has_role(request.user, *R.values)
+        return has_role(request.user, R.ADMIN, R.PRODUCTION, R.QUALITE, R.OPERATEUR)

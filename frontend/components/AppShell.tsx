@@ -80,6 +80,7 @@ const NAV: NavItem[] = [
   { href: "/production", icon: "factory", label: "Production", hint: "Déclarer une étape (mûrissement, séchage, cartons, palette)", roles: ["admin", "production", "operateur"] },
   { href: "/actions", icon: "list-checks", label: "Actions", hint: "Alertes et actions : qui fait quoi, pour quand" },
   { href: "/arrets", icon: "circle-pause", label: "Arrêts de ligne", hint: "Séchoir ou ligne à l'arrêt : cause, durée, planifié ou non" },
+  { href: "/passation", icon: "calendar-clock", label: "Passation", hint: "Consignes d'une équipe à la suivante, avec le résumé du poste" },
   { href: "/transferts", icon: "arrow-left-right", label: "Transferts", hint: "Envoyer un lot vers une autre usine", roles: ["admin", "production", "operateur"], module: "transfert" },
   { href: "/qualite", icon: "clipboard-check", label: "Contrôle qualité", hint: "Contrôle qualité d'un lot", roles: ["admin", "qualite"] },
   { href: "/expeditions", icon: "ship", label: "Expéditions", hint: "Conteneur, plomb, certificat d'inspection", roles: ["admin", "production"], module: "expedition" },

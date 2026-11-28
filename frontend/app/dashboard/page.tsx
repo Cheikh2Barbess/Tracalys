@@ -25,6 +25,7 @@ type Tile = {
   status: Status;
   status_label: string;
   subtitle: string;
+  no_compare?: boolean;
   threshold: Threshold | null;
   detail: Detail[];
   empty: boolean;
@@ -62,6 +63,8 @@ const ROLE_TITLES: Record<string, string> = {
 
 // Une icone par indicateur (meme famille que le menu).
 const TILE_ICONS: Record<string, IconName> = {
+  shifts: "clock",
+  handover: "calendar-clock",
   alerts: "bell-ring",
   actions: "list-checks",
   coverage: "package",
@@ -110,7 +113,7 @@ function TileValue({ tile }: { tile: Tile }) {
 // (ecart en points). Vert si l'evolution va dans le bon sens selon le seuil, rouge sinon, gris sans seuil.
 // Toujours un mot (« en hausse », « en baisse », « stable ») en plus de la fleche.
 function Trend({ tile, days }: { tile: Tile; days: number }) {
-  if (tile.scope !== "period") return null;
+  if (tile.scope !== "period" || tile.no_compare) return null;
   if (tile.empty || tile.value === null) return null;
   const versus = PREVIOUS_LABELS[days] || "période d'avant";
   if (tile.previous === null || tile.previous === undefined) return <span className="trend">Pas de donnée sur les {versus}</span>;

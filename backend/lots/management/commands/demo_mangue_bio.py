@@ -650,6 +650,26 @@ class Demo:
                               subject_code="commander_emballage", due_date=today, priority="haute",
                               responsible=self.prod, line_stop=ongoing_stop)
 
+    def _handovers(self, today, sud, blocked_lot):
+        """Passations de l'usine Sud : l'apres-midi d'avant-hier (sechage d'ananas lance, lue par l'equipe de nuit)
+        et l'apres-midi d'hier (a lire le jour de la demo). Ecrites par le chef d'equipe de l'usine Sud."""
+        before = today - datetime.timedelta(days=2)
+        self.clock.set(_at(before, 22, 5))
+        first = production.create_handover(
+            tenant_id=self.t, user=self.site_user, shift="apres_midi", shift_date=before, site=sud, points=[
+                {"code": "sechage_en_cours", "equipment": self.e["SEC-S1"], "comment": "Sortie prévue demain vers 10 h"},
+                {"code": "nettoyage_a_faire", "comment": "Ligne d'épluchage"},
+            ])
+        self.clock.set(_at(before, 22, 20))
+        production.acknowledge_handover(tenant_id=self.t, user=self.op, handover_id=first.id)
+        yesterday = today - datetime.timedelta(days=1)
+        self.clock.set(_at(yesterday, 22, 5))
+        production.create_handover(
+            tenant_id=self.t, user=self.site_user, shift="apres_midi", shift_date=yesterday, site=sud, points=[
+                {"code": "lot_a_surveiller", "lot": blocked_lot, "comment": "Humidité trop haute, décision qualité attendue"},
+                {"code": "matiere_bientot_manquante", "comment": "Cartons vides : une palette restante"},
+            ])
+
     def _mango(self, nord, sud):
         a, e, p = self.a, self.e, self.p
         cartons = [self._mango_batch(i, row, nord) for i, row in enumerate(MANGO_HISTORY)]
@@ -893,6 +913,10 @@ class Demo:
             self._site_account(sud)
             # Seuil propre a l'entreprise (ecran Seuils) : saisies tardives tolerees jusqu'a 3 %, rouge a 10 %.
             dashboard.set_threshold(tenant_id=self.t, user=self.admin, code="late_entries_pct", green="3", red="10")
+            # Postes (fictifs, a confirmer avec le pilote) : matin, apres-midi, nuit aux heures par defaut. Chaque
+            # declaration et chaque arret de la saison prend le poste de son heure de debut.
+            production.configure_shifts(tenant_id=self.t, user=self.admin, shifts=[
+                {"code": c, "is_active": True} for c in ("matin", "apres_midi", "nuit")])
 
             self._targets()
             self._mango_2025(nord)
@@ -906,6 +930,7 @@ class Demo:
             services.request_approval(tenant_id=self.t, user=self.op, lot_id=mango["last"].id, action="scrap",
                                       reason_code="emballage_abime", quantity=Decimal("20"))
             double = self._double_entry()
+            self._handovers(today, sud, coconut["k2"])
             stop = self._stops(today)
             self._actions(today, stop, coconut["k2"])
             clock.set(clock.limit)
@@ -923,4 +948,5 @@ class Demo:
             "Arrêt en cours à terminer en direct : CDT-S1 (manque de cartons vides), écran Arrêts de ligne",
             f"Double saisie signalée par la tuile Qualité des données : {double.code}, à annuler en direct",
             "Écran Actions : une action en retard (révision SEC-S2), créer en direct l'action du lot d'ananas bloqué",
+            "Passation d'hier après-midi à l'usine Sud à lire (demo.production) : « J'ai pris connaissance »",
         ]

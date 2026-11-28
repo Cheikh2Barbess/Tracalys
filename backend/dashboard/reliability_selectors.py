@@ -44,6 +44,7 @@ SOURCES = {
     "shipment": ("Expédition", lambda: Shipment.objects.all(), "user"),
     "approval": ("Demande de validation", lambda: ApprovalRequest.objects.all(), "requested_by"),
     "action": ("Action", lambda: _actions(), "created_by"),
+    "handover": ("Passation de poste", lambda: _handovers(), "user"),
 }
 TILE_SOURCES = {
     "received": ["reception"], "organic": ["reception"], "reception_conformity": ["reception"],
@@ -53,8 +54,14 @@ TILE_SOURCES = {
     "stock": ["movement"], "expiry": ["movement"], "coverage": ["movement"], "late_entries": ["movement", "run"],
     "my_entries": ["movement", "run"], "approvals": ["approval"], "line_stops": ["stop"], "mttr": ["stop"],
     "actions": ["action"], "alerts": ["action", "stop", "run"], "data_quality": ["movement", "stop"],
-    "sites": ["reception", "run", "shipment", "stop"],
+    "sites": ["reception", "run", "shipment", "stop"], "shifts": ["run", "stop"], "handover": ["handover"],
 }
+
+
+def _handovers():
+    from production.models import ShiftHandover
+
+    return ShiftHandover.objects.all()
 
 
 def _actions():

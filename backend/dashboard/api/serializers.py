@@ -41,3 +41,14 @@ class TargetQuerySerializer(serializers.Serializer):
 
 class GapQuerySerializer(serializers.Serializer):
     period = serializers.ChoiceField(choices=["jour", "semaine", "mois"], required=False, default="mois")
+
+
+class ReportQuerySerializer(serializers.Serializer):
+    month = serializers.CharField(required=False, allow_blank=True, help_text="AAAA-MM, défaut : le mois en cours")
+
+
+class ExportSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=["report", "tile"])
+    month = serializers.CharField(required=False, allow_blank=True)
+    tile = serializers.CharField(required=False)
+    days = serializers.IntegerField(required=False, default=30)

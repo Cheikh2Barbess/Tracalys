@@ -1,3 +1,4 @@
+from django.http import HttpResponse
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
@@ -7,10 +8,12 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 from catalog.models import Article
 from dashboard import reasons as target_reasons
-from dashboard import gap_selectors, product_selectors, selectors, services
+from dashboard import gap_selectors, product_selectors, report_selectors, selectors, services
 from dashboard.api.serializers import (
     DashboardQuerySerializer,
+    ExportSerializer,
     GapQuerySerializer,
+    ReportQuerySerializer,
     TargetQuerySerializer,
     TargetWriteSerializer,
     ThresholdSerializer,
@@ -152,3 +155,41 @@ class GapEquipmentView(_GapView):
     def get(self, request, article_id, equipment_id):
         return Response(gap_selectors.equipment(self.attainment_status(), self.period(request), article_id,
                                                 equipment_id))
+
+
+class ReportView(TenantAPIView):
+    """Rapport d'un mois, pour l'impression (PDF depuis le navigateur). Pas pour l'operateur."""
+
+    permission_classes = [GapPermission]
+
+    @extend_schema(parameters=[OpenApiParameter("month", str, description="AAAA-MM, défaut : le mois en cours")])
+    def get(self, request):
+        query = ReportQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        return Response(report_selectors.monthly_report(user=request.user, month=query.validated_data.get("month")))
+
+
+class ExportView(TenantAPIView):
+    """Export CSV du rapport d'un mois ou des tableaux d'une tuile. Chaque export est enregistre et journalise."""
+
+    permission_classes = [GapPermission]
+
+    @extend_schema(request=ExportSerializer, responses={200: str})
+    def post(self, request):
+        s = ExportSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        if d["kind"] == "report":
+            report = report_selectors.monthly_report(user=request.user, month=d.get("month"))
+            sections, params = report["sections"], {"month": report["month"]}
+            name = f"tracalys-rapport-{report['month']}.csv"
+        else:
+            sections = report_selectors.tile_tables(user=request.user, code=d.get("tile"), days=d["days"])
+            params = {"tile": d.get("tile"), "days": d["days"]}
+            name = f"tracalys-{d.get('tile')}-{d['days']}j.csv"
+        text, count = report_selectors.to_csv(sections)
+        services.record_export(tenant_id=request.user.tenant_id, user=request.user, kind=d["kind"], params=params,
+                               row_count=count)
+        response = HttpResponse(text, content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="{name}"'
+        return response

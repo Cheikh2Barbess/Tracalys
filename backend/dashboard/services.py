@@ -8,7 +8,7 @@ from rest_framework.exceptions import ValidationError
 
 from audit.services import record_audit
 from dashboard.indicators import HIGHER, THRESHOLDS
-from dashboard.models import DashboardThreshold, ProductionTarget
+from dashboard.models import DashboardThreshold, DataExport, ProductionTarget
 from dashboard import reasons
 from events.services import publish_event
 from lots import reasons as lot_reasons
@@ -127,3 +127,14 @@ def set_targets(*, tenant_id, user, article, year, months, reason_code="", reaso
 
 def _target_values(row):
     return {"article_id": str(row.article_id), "month": row.month.isoformat(), "quantity": str(row.quantity)}
+
+
+@transaction.atomic
+def record_export(*, tenant_id, user, kind, params, row_count):
+    """Trace d'un export CSV (insertion seule), au journal d'audit, avec un evenement."""
+    export = DataExport.objects.create(tenant_id=tenant_id, user=user, kind=kind, params=params, row_count=row_count)
+    record_audit(tenant_id=tenant_id, user=user, action="export", entity=export,
+                 new_values={"kind": kind, "params": params, "row_count": row_count})
+    publish_event(tenant_id=tenant_id, event_type="dashboard.data_exported",
+                  payload={"export_id": str(export.id), "kind": kind, "params": params, "row_count": row_count})
+    return export

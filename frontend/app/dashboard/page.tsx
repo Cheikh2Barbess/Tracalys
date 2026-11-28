@@ -11,7 +11,7 @@ import { Detail, DetailView, round, Sparkline } from "@/components/Charts";
 import { errorText } from "@/components/Codes";
 import { Icon, IconName } from "@/components/Icon";
 import { Status, StatusBadge, STATUS_META } from "@/components/Status";
-import { api } from "@/lib/api";
+import { api, download } from "@/lib/api";
 import { Threshold, thresholdText } from "@/lib/thresholds";
 
 type Tile = {
@@ -172,7 +172,9 @@ function TileCard({ tile, days, onOpen }: { tile: Tile; days: number; onOpen: ()
   );
 }
 
-function FullScreen({ tile, days, onClose }: { tile: Tile; days: number; onClose: () => void }) {
+function FullScreen({ tile, days, onClose, canExport }: { tile: Tile; days: number; onClose: () => void; canExport: boolean }) {
+  const [exportError, setExportError] = useState<string | null>(null);
+  const hasTable = tile.detail.some((d) => d.kind === "table" || d.kind === "tabs");
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     close.current?.focus();
@@ -217,14 +219,30 @@ function FullScreen({ tile, days, onClose }: { tile: Tile; days: number; onClose
               </>
             )}
           </p>
-          {tile.link && (
-            <p style={{ margin: "12px 0 0" }}>
-              <Link href={tile.link.href} className="btn-link">
-                <Icon name="search" size={16} />
-                {tile.link.label}
-              </Link>
+          {(tile.link || (canExport && hasTable)) && (
+            <p style={{ margin: "12px 0 0", display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {tile.link && (
+                <Link href={tile.link.href} className="btn-link">
+                  <Icon name="search" size={16} />
+                  {tile.link.label}
+                </Link>
+              )}
+              {canExport && hasTable && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    download("dashboard/export/", { kind: "tile", tile: tile.code, days }, `tracalys-${tile.code}.csv`)
+                      .then(() => setExportError(null))
+                      .catch((e) => setExportError(errorText(e)))
+                  }
+                >
+                  <Icon name="download" size={16} />
+                  Exporter les tableaux (CSV)
+                </button>
+              )}
             </p>
           )}
+          {exportError && <p role="alert">{exportError}</p>}
         </section>
         {tile.empty ? (
           <p className="muted">Aucune saisie sur la période : rien n&apos;est calculé tant qu&apos;il n&apos;y a pas de donnée.</p>
@@ -281,6 +299,16 @@ export default function DashboardPage() {
             <Icon name="refresh-cw" size={16} />
             Actualiser
           </button>
+          {me.role !== "operateur" && (
+            <Link href="/dashboard/rapport" className="btn-link">
+              <Icon name="printer" size={16} />
+              Rapport du mois
+            </Link>
+          )}
+          <Link href="/dashboard/ecran" className="btn-link">
+            <Icon name="monitor" size={16} />
+            Grand écran
+          </Link>
           {me.role === "admin" && (
             <Link href="/dashboard/cibles" className="btn-link">
               <Icon name="target" size={16} />
@@ -312,7 +340,7 @@ export default function DashboardPage() {
           <TileCard key={t.code} tile={t} days={data.days} onOpen={() => setOpen(t.code)} />
         ))}
       </div>
-      {tile && data && <FullScreen tile={tile} days={data.days} onClose={onClose} />}
+      {tile && data && <FullScreen tile={tile} days={data.days} onClose={onClose} canExport={me.role !== "operateur"} />}
     </main>
   );
 }

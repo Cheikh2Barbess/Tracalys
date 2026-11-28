@@ -36,3 +36,25 @@ class ProductionTarget(TenantModel):
             models.UniqueConstraint(fields=["tenant", "article", "month"], name="productiontarget_unique_month"),
             models.CheckConstraint(condition=Q(quantity__gt=0), name="productiontarget_positive"),
         ]
+
+
+class DataExport(TenantModel):
+    """Export CSV fait depuis le tableau de bord : qui, quoi, quelle periode, combien de lignes. INSERTION SEULE.
+
+    Les donnees sortent de Tracalys : chaque sortie laisse une trace qui ne se modifie pas.
+    """
+
+    class Kind(models.TextChoices):
+        REPORT = "report", "Rapport de période"
+        TILE = "tile", "Indicateur du tableau de bord"
+
+    kind = models.CharField("type", max_length=20, choices=Kind.choices)
+    params = models.JSONField("paramètres", default=dict)
+    row_count = models.PositiveIntegerField("lignes exportées")
+    user = models.ForeignKey("tenants.User", on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        verbose_name = "export de données"
+
+    def __str__(self):
+        return f"{self.kind} {self.params}"

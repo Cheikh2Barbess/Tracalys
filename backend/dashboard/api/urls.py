@@ -9,6 +9,8 @@ urlpatterns = [
     path("dashboard/gap/<uuid:article_id>/", views.GapProductView.as_view(), name="dashboard-gap-product"),
     path("dashboard/gap/<uuid:article_id>/equipment/<uuid:equipment_id>/", views.GapEquipmentView.as_view(),
          name="dashboard-gap-equipment"),
+    path("dashboard/report/", views.ReportView.as_view(), name="dashboard-report"),
+    path("dashboard/export/", views.ExportView.as_view(), name="dashboard-export"),
     path("dashboard/thresholds/", views.ThresholdListView.as_view(), name="dashboard-thresholds"),
     path("dashboard/thresholds/<str:code>/", views.ThresholdDetailView.as_view(), name="dashboard-threshold"),
 ]

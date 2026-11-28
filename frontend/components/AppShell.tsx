@@ -139,6 +139,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
+  // Grand ecran d'atelier : ni bandeau ni menu, seulement les indicateurs.
+  if (pathname === "/dashboard/ecran") {
+    return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
+  }
+
   const items = NAV.filter((i) => (!i.roles || i.roles.includes(me.role)) && (!i.module || !off.includes(i.module)));
   const healthy = health?.status === "ok" && health?.database === "ok";
 

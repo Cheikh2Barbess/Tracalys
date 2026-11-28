@@ -64,3 +64,7 @@ class ExportSerializer(serializers.Serializer):
     days = serializers.IntegerField(required=False, default=30)
     site = serializers.UUIDField(required=False, allow_null=True,
                                  help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
+
+
+class OptionsSerializer(serializers.Serializer):
+    fictive = serializers.BooleanField(help_text="Montrer les indicateurs du groupe C avec des chiffres fictifs")

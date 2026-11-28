@@ -233,6 +233,9 @@ def test_dashboards_tell_the_dried_fruit_story(demo):
     table = next(d for d in boss["shifts"]["detail"] if d["kind"] == "table")
     assert len(table["rows"]) == 3 and all(int(r[1]) > 0 for r in table["rows"])
     assert production["handover"]["status"] == "warn" and "Après-midi" in production["handover"]["subtitle"]
+    # Groupe C en chiffres fictifs, sur les vrais sechoirs de la demo, jamais dans le rapport.
+    assert boss["fx_oee"]["fictive"] is True and "SEC" in str(boss["fx_oee"]["detail"])
+    assert "fx_oee" not in tiles("demo.reception")
 
 
 def test_reset_archives_the_old_demo_and_old_accounts_cannot_log_in(demo, tenant_a, admin_a):

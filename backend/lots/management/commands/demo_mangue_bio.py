@@ -917,6 +917,8 @@ class Demo:
             # declaration et chaque arret de la saison prend le poste de son heure de debut.
             production.configure_shifts(tenant_id=self.t, user=self.admin, shifts=[
                 {"code": c, "is_active": True} for c in ("matin", "apres_midi", "nuit")])
+            # Indicateurs du groupe C (TRS, energie, OF...) en chiffres fictifs, marques « Fictif » a l'ecran.
+            dashboard.set_option(tenant_id=self.t, user=self.admin, code="fictive", enabled=True)
 
             self._targets()
             self._mango_2025(nord)

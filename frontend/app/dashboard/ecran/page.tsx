@@ -22,6 +22,7 @@ type Tile = {
   status_label: string;
   subtitle: string;
   empty: boolean;
+  fictive?: boolean;
   last_entry: { at: string } | null;
 };
 type Dashboard = { generated_at: string; tiles: Tile[]; site: { id: string; name: string } | null };
@@ -54,7 +55,8 @@ export default function GrandEcran() {
   }, [me, load]);
 
   if (!me) return null;
-  const tiles = (data?.tiles || []).filter((t) => !t.empty);
+  // Le grand ecran de l'atelier ne montre que des chiffres reels : jamais les tuiles fictives.
+  const tiles = (data?.tiles || []).filter((t) => !t.empty && !t.fictive);
   return (
     <div className="tv">
       <header className="tv-head">

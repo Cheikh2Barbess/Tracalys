@@ -107,6 +107,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
     api<Me>("auth/me/").then(setMe).catch(() => setMe(null));
   }, []);
 
+  // Pas (ou plus) connecte sur un autre ecran que l'accueil (session expiree, demo rechargee, lien ouvert sans
+  // session) : retour a la page de connexion, au lieu d'un ecran vide.
+  useEffect(() => {
+    if (me === null && pathname !== "/") router.replace("/");
+  }, [me, pathname, router]);
+
   // Relu a chaque changement d'ecran : un module coche ou decoche dans Pipeline apparait aussitot.
   useEffect(() => {
     if (!me) return;

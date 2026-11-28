@@ -28,12 +28,15 @@ class ProductionTarget(TenantModel):
 
     article = models.ForeignKey("catalog.Article", on_delete=models.PROTECT, related_name="+")
     month = models.DateField("mois (premier jour)")
+    # Site de la cible : vide = cible de l'entreprise (sans site). Une cible par article, mois et site.
+    site = models.ForeignKey("tenants.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     quantity = models.DecimalField("cible", max_digits=18, decimal_places=3)
 
     class Meta:
         verbose_name = "cible de production"
         constraints = [
-            models.UniqueConstraint(fields=["tenant", "article", "month"], name="productiontarget_unique_month"),
+            models.UniqueConstraint(fields=["tenant", "article", "month", "site"], nulls_distinct=False,
+                                    name="productiontarget_unique_month_site"),
             models.CheckConstraint(condition=Q(quantity__gt=0), name="productiontarget_positive"),
         ]
 

@@ -39,6 +39,7 @@ def _user_values(u):
         "username": u.username, "first_name": u.first_name, "last_name": u.last_name, "job_title": u.job_title,
         "job_title_other": u.job_title_other, "phone": u.phone, "email": u.email, "role": u.role,
         "manager": u.manager.username if u.manager_id else None, "is_active": u.is_active,
+        "site": u.site.name if u.site_id else None,
     }
 
 
@@ -83,7 +84,7 @@ def _check_manager(tenant_id, target, manager):
 
 @transaction.atomic
 def create_user(*, tenant_id, user, username, password, role, first_name="", last_name="", job_title="",
-                job_title_other="", phone="", email="", manager=None):
+                job_title_other="", phone="", email="", manager=None, site=None):
     """Ajoute un utilisateur a l'entreprise de `user` (un administrateur) : ecran Utilisateurs et commande
     create_user."""
     _check_admin(tenant_id, user)
@@ -92,7 +93,9 @@ def create_user(*, tenant_id, user, username, password, role, first_name="", las
     job_title, job_title_other = _check_job(job_title, job_title_other)
     new = User(username=username, tenant_id=tenant_id, role=role, first_name=first_name.strip(),
                last_name=last_name.strip(), job_title=job_title, job_title_other=job_title_other,
-               phone=phone.strip(), email=email.strip())
+               phone=phone.strip(), email=email.strip(), site=site)
+    if site is not None and site.tenant_id != tenant_id:
+        raise ValidationError({"site": ["Site introuvable."]})
     _check_password(password, new)
     _check_manager(tenant_id, new, manager)
     new.manager = manager
@@ -104,7 +107,7 @@ def create_user(*, tenant_id, user, username, password, role, first_name="", las
 
 
 EDITABLE = ("first_name", "last_name", "job_title", "job_title_other", "phone", "email", "role", "manager",
-            "is_active")
+            "is_active", "site")
 
 
 @transaction.atomic
@@ -127,6 +130,8 @@ def update_user(*, tenant_id, user, target, password=None, **changes):
         )
     if "manager" in changes:
         _check_manager(tenant_id, target, changes["manager"])
+    if changes.get("site") is not None and changes["site"].tenant_id != tenant_id:
+        raise ValidationError({"site": ["Site introuvable."]})
     for field, value in changes.items():
         setattr(target, field, value.strip() if isinstance(value, str) else value)
     if password:

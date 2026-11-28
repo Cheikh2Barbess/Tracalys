@@ -10,6 +10,7 @@ import { round } from "@/components/Charts";
 import { errorText } from "@/components/Codes";
 import { Icon } from "@/components/Icon";
 import { Status, StatusBadge } from "@/components/Status";
+import { SiteFilter, SiteRef, initialSite, withSite } from "@/components/SiteFilter";
 import { api, download } from "@/lib/api";
 
 type Table = { title: string; columns: string[]; rows: string[][] };
@@ -27,7 +28,20 @@ type Section = {
   empty?: boolean;
   tables: Table[];
 };
-type Report = { month: string; label: string; from: string; to: string; complete: boolean; generated_at: string; generated_by: string; company: string; sections: Section[] };
+type Report = {
+  month: string;
+  label: string;
+  from: string;
+  to: string;
+  complete: boolean;
+  generated_at: string;
+  generated_by: string;
+  company: string;
+  site: SiteRef | null;
+  sites: SiteRef[];
+  site_locked: boolean;
+  sections: Section[];
+};
 
 const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 function lastMonths(n: number) {
@@ -43,19 +57,23 @@ export default function RapportPage() {
   const { me } = useSession();
   const months = lastMonths(13);
   const [month, setMonth] = useState(months[0].code);
+  const [site, setSite] = useState<string | null>(null);
   const [data, setData] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
+  useEffect(() => setSite(initialSite()), []);
+
   const load = useCallback(() => {
+    if (site === null) return;
     setData(null);
-    api<Report>(`dashboard/report/?month=${month}`)
+    api<Report>(withSite(`dashboard/report/?month=${month}`, site))
       .then((d) => {
         setData(d);
         setError(null);
       })
       .catch((e) => setError(errorText(e)));
-  }, [month]);
+  }, [month, site]);
   useEffect(() => {
     if (me) load();
   }, [me, load]);
@@ -63,7 +81,7 @@ export default function RapportPage() {
   if (!me) return null;
   async function onExport() {
     try {
-      await download("dashboard/export/", { kind: "report", month }, `tracalys-rapport-${month}.csv`);
+      await download("dashboard/export/", { kind: "report", month, site: data?.site?.id || null }, `tracalys-rapport-${month}.csv`);
       setMessage("Export CSV téléchargé. Il est enregistré au journal d'audit.");
     } catch (e) {
       setError(errorText(e));
@@ -75,6 +93,7 @@ export default function RapportPage() {
       <div className="no-print" style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 12 }}>
         <Link href="/dashboard">Retour au tableau de bord</Link>
         <span style={{ flex: 1 }} />
+        {data && <SiteFilter sites={data.sites} value={data.site?.id || ""} locked={data.site_locked} onChange={setSite} />}
         <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
           <span className="muted">Mois</span>
           <select value={month} onChange={(e) => setMonth(e.target.value)}>
@@ -106,7 +125,8 @@ export default function RapportPage() {
           <header className="report-head">
             <h1>Rapport de {data.label}</h1>
             <p>
-              <strong>{data.company}</strong> · du {date(data.from)} au {date(data.to)}
+              <strong>{data.company}</strong>
+              {data.site ? <> · site {data.site.name}</> : data.sites.length > 1 ? " · tous les sites" : ""} · du {date(data.from)} au {date(data.to)}
               {data.complete ? "" : " (mois en cours, chiffres à date)"}
             </p>
             <p className="muted">

@@ -177,8 +177,9 @@ class Rows:
 class ProductData:
     """Toutes les saisies utiles de l'historique, rangees par produit. Lues une fois par affichage."""
 
-    def __init__(self, today):
+    def __init__(self, today, site_id=None):
         self.today = today
+        self.site_id = site_id
         self.start = timezone.make_aware(datetime.datetime.combine(today - datetime.timedelta(days=HISTORY_DAYS),
                                                                    datetime.time()))
         self.names = production_selectors.product_names()
@@ -187,14 +188,16 @@ class ProductData:
     def product(self, article):
         return self.names.get(article.id, article.name)
 
+    def _on_site(self, queryset, field):
+        return queryset.filter(**{field: self.site_id}) if self.site_id else queryset
+
     @property
     def drying(self):
         if self._drying is None:
-            self._drying = list(
+            self._drying = list(self._on_site(
                 ProductionRun.objects.filter(step=ProductionRun.Step.SECHAGE, ended_at__gte=self.start,
-                                             cancellation__isnull=True, output_lot__article__base_unit=Article.Unit.KG)
-                .select_related("output_lot__article")
-            )
+                                             cancellation__isnull=True, output_lot__article__base_unit=Article.Unit.KG),
+                "site_id").select_related("output_lot__article"))
         return self._drying
 
     def dried(self):
@@ -217,8 +220,9 @@ class ProductData:
 
     def _receptions(self):
         return (
-            Movement.objects.filter(movement_type=Movement.Type.RECEPTION, occurred_at__gte=self.start,
-                                    reversed_by__isnull=True, lot__article__base_unit=Article.Unit.KG)
+            self._on_site(Movement.objects.filter(movement_type=Movement.Type.RECEPTION, occurred_at__gte=self.start,
+                                                  reversed_by__isnull=True, lot__article__base_unit=Article.Unit.KG),
+                          "lot__site_id")
             .exclude(lot__article__article_type=Article.Type.EMBALLAGE).select_related("lot__article")
         )
 
@@ -235,8 +239,9 @@ class ProductData:
 
     def shipped(self):
         lines = (
-            ShipmentLine.objects.filter(shipment__shipped_at__gte=self.start, movement__reversed_by__isnull=True,
-                                        lot__article__base_unit=Article.Unit.KG)
+            self._on_site(ShipmentLine.objects.filter(shipment__shipped_at__gte=self.start,
+                                                      movement__reversed_by__isnull=True,
+                                                      lot__article__base_unit=Article.Unit.KG), "shipment__site_id")
             .select_related("shipment", "lot__article")
         )
         return Rows("shipped", "Kilos expédiés", "kg", "sum",
@@ -245,7 +250,8 @@ class ProductData:
                     "Lignes d'expédition, hors lignes annulées.")
 
     def _checks(self):
-        return QualityCheck.objects.filter(checked_at__gte=self.start).select_related("lot__article")
+        return self._on_site(QualityCheck.objects.filter(checked_at__gte=self.start), "lot__site_id").select_related(
+            "lot__article")
 
     def qc(self):
         return Rows("qc", "Part des contrôles conformes", "%", "mean",
@@ -399,7 +405,7 @@ def _season_tab(metrics, products, data, ctx):
 
 
 def tile_products(ctx):
-    data = ProductData(ctx.today)
+    data = ProductData(ctx.today, site_id=ctx.site_id)
     metric_codes = ROLE_METRICS.get(ctx.user.role, ROLE_METRICS[User.Role.ADMIN])
     metrics = [getattr(data, code)() for code in metric_codes]
     products = sorted({p for m in metrics for p in m.by_product})
@@ -441,9 +447,10 @@ def target_articles():
         "article_type", "code")
 
 
-def targets_for_year(year):
+def targets_for_year(year, site_id=None):
+    """Cibles saisies pour un site (`site_id`) ou pour l'entreprise sans site (None), mois par mois."""
     found = defaultdict(lambda: [None] * 12)
-    for t in ProductionTarget.objects.filter(month__year=year):
+    for t in ProductionTarget.objects.filter(month__year=year, site_id=site_id):
         found[t.article_id][t.month.month - 1] = t.quantity
     names = production_selectors.product_names()
     return [
@@ -454,19 +461,28 @@ def targets_for_year(year):
 
 
 class Targets:
-    """Cibles mensuelles et reel par jour, article par article."""
+    """Cibles mensuelles et reel par jour, article par article.
 
-    def __init__(self, today):
+    Avec un site : les cibles de ce site et les declarations faites sur ce site. Sans site : toute l'entreprise,
+    la cible d'un mois etant la somme des cibles saisies (sans site et par site).
+    """
+
+    def __init__(self, today, site_id=None):
         self.today = today
         self.monthly = defaultdict(dict)  # article -> {premier jour du mois: cible}
         self.articles = {}
-        for t in ProductionTarget.objects.select_related("article"):
-            self.monthly[t.article_id][t.month] = t.quantity
+        targets = ProductionTarget.objects.select_related("article")
+        if site_id:
+            targets = targets.filter(site_id=site_id)
+        for t in targets:
+            self.monthly[t.article_id][t.month] = self.monthly[t.article_id].get(t.month, Decimal("0")) + t.quantity
             self.articles[t.article_id] = t.article
         start = today - datetime.timedelta(days=HISTORY_DAYS)
         self.actual = defaultdict(lambda: defaultdict(Decimal))  # article -> jour -> quantite
         runs = ProductionRun.objects.filter(output_lot__article_id__in=list(self.articles), cancellation__isnull=True,
                                             ended_at__date__gte=start).select_related("output_lot")
+        if site_id:
+            runs = runs.filter(site_id=site_id)
         for r in runs:
             self.actual[r.output_lot.article_id][_local(r.ended_at)] += r.output_quantity
 
@@ -494,10 +510,15 @@ def tile_targets(ctx):
     source = ("Cibles mensuelles saisies par l'Admin (Tableau de bord, Cibles) comparées aux déclarations d'étape "
               "qui produisent l'article, hors annulations. Cible à date = cible du mois répartie sur ses jours.")
     threshold = ctx.threshold("target_attainment_pct")
-    data = Targets(ctx.today)
+    data = Targets(ctx.today, site_id=ctx.site_id)
     if not data.articles:
-        return ctx.tile("targets", "Réel contre cible", unit="%", empty=True, source=source, threshold=threshold,
+        tile = ctx.tile("targets", "Réel contre cible", unit="%", empty=True, source=source, threshold=threshold,
                         scope="now")
+        if ctx.site_id and ProductionTarget.objects.exists():
+            # Les cibles existent mais pour toute l'entreprise : on le dit plutot que « pas de donnee ».
+            tile["subtitle"] = ("Aucune cible pour ce site : les cibles sont saisies pour toute l'entreprise "
+                                "(écran Cibles).")
+        return tile
     month0 = _month_start(ctx.today)
     names = production_selectors.product_names()
     per_product = defaultdict(int)
@@ -551,7 +572,7 @@ def tile_targets(ctx):
                             "columns": ["Produit", "Mois", "Cible", "Réel", "Écart", "Atteinte"], "rows": table_rows})
         tabs.append({"label": name, "details": details})
     # Saison : cible et reel cumules sur chaque campagne du produit.
-    campaigns = ProductData(ctx.today).campaigns()
+    campaigns = ProductData(ctx.today, site_id=ctx.site_id).campaigns()
     season_rows = []
     for a in sorted(data.articles, key=lambda k: label[k]):
         for span in campaigns.get(names.get(a, data.articles[a].name), []):
@@ -612,7 +633,8 @@ def tile_line_stops(ctx):
     source = "Arrêts de ligne déclarés (écran Arrêts de ligne), hors arrêts annulés. Durée bornée à la période."
     threshold = ctx.threshold("unplanned_stop_hours_week")
     stops = [production_selectors.decorate_stop(s, now=ctx.now, start=ctx.start, end=ctx.now)
-             for s in production_selectors.line_stops(start=ctx.start, end=ctx.now, include_cancelled=False)]
+             for s in production_selectors.line_stops(start=ctx.start, end=ctx.now, include_cancelled=False,
+                                                      site_id=ctx.site_id)]
     ongoing = [s for s in stops if s.ongoing and s.started_at <= ctx.now]
     unplanned = sum((s.duration_hours for s in stops if not s.planned), Decimal("0"))
     planned = sum((s.duration_hours for s in stops if s.planned), Decimal("0"))

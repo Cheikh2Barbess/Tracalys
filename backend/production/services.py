@@ -149,7 +149,7 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
         if site is not None and site.id != equipment.site_id:
             raise ValidationError({"equipment": ["Cet équipement est sur un autre site."]})
         site = equipment.site
-    site = lots.default_site(site)
+    site = lots.default_site(site, user)
 
     output_base = lots.to_base_quantity(article=output_article, quantity=output_quantity,
                                         unit=output_unit or output_article.base_unit)
@@ -288,6 +288,9 @@ def _check_equipment_code(code, exclude_id=None):
 
 @transaction.atomic
 def create_equipment(*, tenant_id, user, code, name, equipment_type, site=None, is_active=True):
+    from core.sites import entry_site
+
+    site = entry_site(user, site)
     code = code.strip()
     _check_equipment_code(code)
     equipment = Equipment.objects.create(tenant_id=tenant_id, code=code, name=name, equipment_type=equipment_type,
@@ -300,6 +303,10 @@ def create_equipment(*, tenant_id, user, code, name, equipment_type, site=None, 
 
 @transaction.atomic
 def update_equipment(*, tenant_id, user, equipment, **changes):
+    from core.sites import entry_site
+
+    if "site" in changes:
+        changes["site"] = entry_site(user, changes["site"])
     old = _equipment_values(equipment)
     if "code" in changes:
         changes["code"] = changes["code"].strip()
@@ -534,6 +541,8 @@ def declare_stop(*, tenant_id, user, equipment, cause_code, comment="", started_
     cause_code, comment = lot_reasons.check(reasons.STOP_CAUSES, cause_code, comment, field="cause_code")
     if not equipment.is_active:
         raise ValidationError({"equipment": ["Cet équipement est désactivé."]})
+    if user.site_id and equipment.site_id != user.site_id:
+        raise ValidationError({"equipment": ["Cet équipement n'est pas sur votre site."]})
     started_at = started_at or timezone.now()
     _check_not_future(started_at, "started_at")
     if ended_at is not None:

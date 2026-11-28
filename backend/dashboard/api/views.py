@@ -38,7 +38,8 @@ class DashboardView(TenantAPIView):
     def get(self, request):
         query = DashboardQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        return Response(selectors.dashboard(user=request.user, days=query.validated_data.get("days")))
+        site = selectors.site_scope(request.user, query.validated_data.get("site"))
+        return Response(selectors.dashboard(user=request.user, days=query.validated_data.get("days"), site=site))
 
 
 class ThresholdListView(TenantAPIView):
@@ -84,9 +85,10 @@ class TargetView(TenantAPIView):
             return [DashboardPermission()]
         return [IsAuthenticated(), IsTenantAdmin()]
 
-    def _payload(self, year):
-        rows = product_selectors.targets_for_year(year)
-        return {"year": year, "months": product_selectors.MONTHS,
+    def _payload(self, year, site):
+        rows = product_selectors.targets_for_year(year, site_id=site.id if site else None)
+        return {"year": year, "months": product_selectors.MONTHS, "site": selectors.site_ref(site),
+                "sites": selectors.site_options(self.request.user), "site_locked": bool(self.request.user.site_id),
                 "articles": [{**r, "id": str(r["id"])} for r in rows],
                 "change_reasons": [{"code": c, "label": label} for c, label in target_reasons.TARGET_CHANGE.items()]}
 
@@ -94,7 +96,8 @@ class TargetView(TenantAPIView):
     def get(self, request):
         query = TargetQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        return Response(self._payload(query.validated_data.get("year") or timezone.localdate().year))
+        site = selectors.site_scope(request.user, query.validated_data.get("site"))
+        return Response(self._payload(query.validated_data.get("year") or timezone.localdate().year, site))
 
     @extend_schema(request=TargetWriteSerializer)
     def put(self, request):
@@ -104,10 +107,11 @@ class TargetView(TenantAPIView):
         article = Article.objects.filter(pk=data["article"]).first()
         if article is None:
             raise ValidationError({"article": ["Introuvable."]})
+        site = selectors.site_scope(request.user, data.get("site"))
         services.set_targets(tenant_id=request.user.tenant_id, user=request.user, article=article,
                              year=data["year"], months=data["months"], reason_code=data["reason_code"],
-                             reason_comment=data["reason_comment"])
-        row = next(r for r in self._payload(data["year"])["articles"] if r["id"] == str(article.id))
+                             reason_comment=data["reason_comment"], site=site)
+        row = next(r for r in self._payload(data["year"], site)["articles"] if r["id"] == str(article.id))
         return Response(row)
 
 
@@ -126,6 +130,11 @@ class _GapView(TenantAPIView):
         query.is_valid(raise_exception=True)
         return query.validated_data["period"]
 
+    def site(self, request):
+        query = GapQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        return selectors.site_scope(request.user, query.validated_data.get("site"))
+
     @staticmethod
     def attainment_status():
         t = selectors.thresholds()["target_attainment_pct"]
@@ -137,7 +146,8 @@ class GapView(_GapView):
 
     @extend_schema(parameters=[OpenApiParameter("period", str, description="jour, semaine ou mois (a date)")])
     def get(self, request):
-        return Response(gap_selectors.products(self.attainment_status(), self.period(request)))
+        return Response(gap_selectors.products(self.attainment_status(), self.period(request),
+                                               site=self.site(request)))
 
 
 class GapProductView(_GapView):
@@ -145,7 +155,8 @@ class GapProductView(_GapView):
 
     @extend_schema(parameters=[OpenApiParameter("period", str, description="jour, semaine ou mois (a date)")])
     def get(self, request, article_id):
-        return Response(gap_selectors.product(self.attainment_status(), self.period(request), article_id))
+        return Response(gap_selectors.product(self.attainment_status(), self.period(request), article_id,
+                                              site=self.site(request)))
 
 
 class GapEquipmentView(_GapView):
@@ -154,7 +165,7 @@ class GapEquipmentView(_GapView):
     @extend_schema(parameters=[OpenApiParameter("period", str, description="jour, semaine ou mois (a date)")])
     def get(self, request, article_id, equipment_id):
         return Response(gap_selectors.equipment(self.attainment_status(), self.period(request), article_id,
-                                                equipment_id))
+                                                equipment_id, site=self.site(request)))
 
 
 class ReportView(TenantAPIView):
@@ -166,7 +177,9 @@ class ReportView(TenantAPIView):
     def get(self, request):
         query = ReportQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        return Response(report_selectors.monthly_report(user=request.user, month=query.validated_data.get("month")))
+        site = selectors.site_scope(request.user, query.validated_data.get("site"))
+        return Response(report_selectors.monthly_report(user=request.user, month=query.validated_data.get("month"),
+                                                        site=site))
 
 
 class ExportView(TenantAPIView):
@@ -179,14 +192,17 @@ class ExportView(TenantAPIView):
         s = ExportSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         d = s.validated_data
+        site = selectors.site_scope(request.user, d.get("site"))
         if d["kind"] == "report":
-            report = report_selectors.monthly_report(user=request.user, month=d.get("month"))
+            report = report_selectors.monthly_report(user=request.user, month=d.get("month"), site=site)
             sections, params = report["sections"], {"month": report["month"]}
             name = f"tracalys-rapport-{report['month']}.csv"
         else:
-            sections = report_selectors.tile_tables(user=request.user, code=d.get("tile"), days=d["days"])
+            sections = report_selectors.tile_tables(user=request.user, code=d.get("tile"), days=d["days"], site=site)
             params = {"tile": d.get("tile"), "days": d["days"]}
             name = f"tracalys-{d.get('tile')}-{d['days']}j.csv"
+        if site is not None:
+            params["site"] = str(site.id)
         text, count = report_selectors.to_csv(sections)
         services.record_export(tenant_id=request.user.tenant_id, user=request.user, kind=d["kind"], params=params,
                                row_count=count)

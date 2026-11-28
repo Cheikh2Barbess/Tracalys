@@ -14,10 +14,12 @@ from decimal import Decimal
 from functools import cached_property
 
 from django.db.models import Min
+from django.http import Http404
 from django.utils import timezone
 
 from actions import selectors as action_selectors
 from catalog.models import Article, OrganicStatus, Parcel
+from core.sites import site_options  # noqa: F401 (reprise par les vues et le rapport)
 from dashboard import product_selectors, reliability_selectors
 from dashboard.indicators import BAD, INFO, OK, STATUS_LABELS, THRESHOLDS, WARN, defaults, status_for, worst
 from dashboard.models import DashboardThreshold
@@ -27,7 +29,7 @@ from lots.reasons import QUALITY_CRITERIA
 from production import selectors as production_selectors
 from production.models import ProductionInput, ProductionRun
 from shipping.models import Shipment
-from tenants.models import User
+from tenants.models import Site, User
 
 PERIODS = (7, 30, 90, 365)
 DEFAULT_DAYS = {User.Role.OPERATEUR: 7}
@@ -39,13 +41,13 @@ RECEPTION = "reception"  # libelle de « l'etape » d'origine d'un lot recu
 # Tuiles par role, dans l'ordre d'affichage. Le patron voit le global, la production le flux, la qualite les
 # controles, l'operateur ce qu'il a a faire. Chaque tuile ne lit que des donnees ouvertes a ce role.
 ROLE_TILES = {
-    User.Role.ADMIN: ["alerts", "actions", "targets", "products", "produced", "received", "shipped", "yields", "qc",
+    User.Role.ADMIN: ["sites", "alerts", "actions", "targets", "products", "produced", "received", "shipped", "yields", "qc",
                       "line_stops", "mttr", "bottleneck", "coverage", "stock", "blocked", "approvals", "expiry",
                       "suppliers", "organic", "reception_conformity", "data_quality"],
-    User.Role.LECTURE: ["alerts", "actions", "targets", "products", "produced", "received", "shipped", "yields", "qc",
+    User.Role.LECTURE: ["sites", "alerts", "actions", "targets", "products", "produced", "received", "shipped", "yields", "qc",
                         "line_stops", "mttr", "bottleneck", "coverage", "stock", "blocked", "expiry", "suppliers",
                         "organic", "reception_conformity"],
-    User.Role.PRODUCTION: ["alerts", "actions", "targets", "products", "line_stops", "mttr", "runs", "bottleneck",
+    User.Role.PRODUCTION: ["sites", "alerts", "actions", "targets", "products", "line_stops", "mttr", "runs", "bottleneck",
                            "coverage", "wip", "yields", "produced", "received", "shipped", "blocked", "approvals",
                            "expiry", "late_entries", "data_quality"],
     User.Role.QUALITE: ["alerts", "actions", "products", "qc", "moisture", "ready_without_qc", "blocked", "approvals",
@@ -88,11 +90,37 @@ def thresholds():
     return result
 
 
-class Context:
-    """Donnees communes aux tuiles, lues une seule fois par affichage."""
+def site_scope(user, site_id=None):
+    """Site affiche. Un utilisateur rattache a un site ne voit que le sien : demander un autre site renvoie 404.
+    Sinon le site demande (None = toute l'entreprise). Le site d'une autre entreprise est introuvable (RLS)."""
+    if user.site_id:
+        if site_id and str(site_id) != str(user.site_id):
+            raise Http404
+        return user.site
+    if not site_id:
+        return None
+    site = Site.objects.filter(pk=site_id).first()
+    if site is None:
+        raise Http404
+    return site
 
-    def __init__(self, *, user, days, now=None):
+
+def site_ref(site):
+    return {"id": str(site.id), "name": site.name} if site else None
+
+
+def on_site(queryset, site_id, field="site_id"):
+    """Limite une lecture a un site (`field` = chemin vers le site). Sans site : toute l'entreprise."""
+    return queryset.filter(**{field: site_id}) if site_id else queryset
+
+
+class Context:
+    """Donnees communes aux tuiles, lues une seule fois par affichage. `site` limite tout a un site (None = tous)."""
+
+    def __init__(self, *, user, days, now=None, site=None):
         self.user, self.days = user, days
+        self.site = site
+        self.site_id = site.id if site else None
         self.now = now or timezone.now()
         self.today = timezone.localdate(self.now)
         self.start = self.now - datetime.timedelta(days=days)
@@ -163,16 +191,17 @@ class Context:
 
     @cached_property
     def runs(self):
-        found = production_selectors.runs(include_cancelled=False).filter(ended_at__gte=self.start, ended_at__lte=self.now)
+        found = production_selectors.runs(include_cancelled=False, site_id=self.site_id).filter(
+            ended_at__gte=self.start, ended_at__lte=self.now)
         return [production_selectors.decorate(r) for r in found]
 
     @cached_property
     def receptions(self):
         """Receptions de matiere (hors emballages) sur la periode, sans les receptions annulees."""
         return list(
-            Movement.objects.filter(movement_type=Movement.Type.RECEPTION, occurred_at__gte=self.start,
-                                    occurred_at__lte=self.now,
-                                    reversed_by__isnull=True)
+            on_site(Movement.objects.filter(movement_type=Movement.Type.RECEPTION, occurred_at__gte=self.start,
+                                            occurred_at__lte=self.now, reversed_by__isnull=True),
+                    self.site_id, "lot__site_id")
             .exclude(lot__article__article_type=Article.Type.EMBALLAGE)
             .select_related("lot__article", "lot__parcel", "lot__supplier", "user")
             .order_by("occurred_at")
@@ -181,14 +210,15 @@ class Context:
     @cached_property
     def checks(self):
         return list(
-            QualityCheck.objects.filter(checked_at__gte=self.start, checked_at__lte=self.now).select_related("lot__article")
+            on_site(QualityCheck.objects.filter(checked_at__gte=self.start, checked_at__lte=self.now), self.site_id,
+                    "lot__site_id").select_related("lot__article")
             .order_by("checked_at")
         )
 
     @cached_property
     def shipments(self):
         return list(
-            Shipment.objects.filter(shipped_at__gte=self.start, shipped_at__lte=self.now)
+            on_site(Shipment.objects.filter(shipped_at__gte=self.start, shipped_at__lte=self.now), self.site_id)
             .select_related("customer").prefetch_related("lines__lot__article", "lines__movement__reversed_by")
             .order_by("-shipped_at")
         )
@@ -197,7 +227,8 @@ class Context:
     def stock(self):
         """Lots disponibles ou bloques qui ont encore du stock, hors emballages (etat actuel)."""
         return list(
-            lot_selectors.lots().filter(balance__gt=0, status__in=[Lot.Status.DISPONIBLE, Lot.Status.BLOQUE])
+            on_site(lot_selectors.lots(), self.site_id).filter(balance__gt=0,
+                                                               status__in=[Lot.Status.DISPONIBLE, Lot.Status.BLOQUE])
             .exclude(article__article_type=Article.Type.EMBALLAGE)
         )
 
@@ -507,7 +538,8 @@ def tile_approvals(ctx):
     mine = ctx.user.role == User.Role.OPERATEUR
     title = "Mes demandes en attente" if mine else "Validations en attente"
     source = "Demandes de double validation (écran Validations) encore en attente."
-    pending = list(lot_selectors.approval_requests(user=ctx.user, status=ApprovalRequest.Status.PENDING))
+    pending = list(on_site(lot_selectors.approval_requests(user=ctx.user, status=ApprovalRequest.Status.PENDING),
+                           ctx.site_id, "lot__site_id"))
     threshold = ctx.threshold("pending_approval_hours")
     ages = [_hours(ctx.now - r.created_at) for r in pending]
     oldest = max(ages) if ages else None
@@ -851,7 +883,7 @@ ALERT_LABELS = {"target": "Produit sous la cible", "ongoing_stop": "Arrêt en co
 def tile_alerts(ctx):
     source = ("Calculé à chaque affichage : produits sous la cible du mois, arrêts en cours au-delà du seuil, lots "
               "bloqués, actions en retard.")
-    found = action_selectors.current_alerts(ctx.status)
+    found = action_selectors.current_alerts(ctx.status, site_id=ctx.site_id)
     uncovered = [a for a in found if a["open_action"] is None]
     by_kind = defaultdict(int)
     for a in found:
@@ -878,7 +910,7 @@ def tile_actions(ctx):
     source = "Actions ouvertes ou en cours (écran Actions)." + (" Celles dont vous êtes chargé ou que vous avez créées."
                                                                if mine else "")
     found = [action_selectors.decorate(a, ctx.today)
-             for a in action_selectors.actions(status="open", user=ctx.user, mine=mine)]
+             for a in action_selectors.actions(status="open", user=ctx.user, mine=mine, site_id=ctx.site_id)]
     late = [a for a in found if a.late]
     unassigned = [a for a in found if a.responsible_id is None]
     status = BAD if late else WARN if unassigned else OK
@@ -905,7 +937,64 @@ def tile_actions(ctx):
     )
 
 
+def tile_sites(ctx):
+    """Comparaison des sites (vue groupe). Affichee seulement sans filtre de site et avec au moins deux sites."""
+    source = ("Saisies de chaque site sur la période : réceptions, déclarations de séchage, expéditions (hors "
+              "annulations). Arrêts en cours et lots bloqués : état actuel. Saisies du jour : réceptions et "
+              "déclarations d'étape d'aujourd'hui.")
+    sites = list(Site.objects.order_by("name"))
+    stat = {site.id: defaultdict(Decimal) for site in sites}
+    for m in ctx.receptions:
+        if m.lot.site_id in stat and _kg(m.lot):
+            stat[m.lot.site_id]["received"] += m.quantity
+        if m.lot.site_id in stat and _local_date(m.occurred_at) == ctx.today:
+            stat[m.lot.site_id]["today"] += 1
+    for r in ctx.runs:
+        if r.site_id not in stat:
+            continue
+        if r.step == ProductionRun.Step.SECHAGE and _kg(r.output_lot):
+            stat[r.site_id]["dried"] += r.output_quantity
+        if _local_date(r.ended_at) == ctx.today:
+            stat[r.site_id]["today"] += 1
+    for shipment in ctx.shipments:
+        if shipment.site_id in stat:
+            stat[shipment.site_id]["shipped"] += sum(
+                (line.quantity for line in shipment.lines.all()
+                 if not hasattr(line.movement, "reversed_by") and _kg(line.lot)), Decimal("0"))
+    for stop in production_selectors.line_stops(include_cancelled=False).filter(ended_at__isnull=True):
+        if stop.site_id in stat:
+            stat[stop.site_id]["ongoing"] += 1
+    for lot in ctx.stock:
+        if lot.status == Lot.Status.BLOQUE and lot.site_id in stat:
+            stat[lot.site_id]["blocked"] += 1
+    rows, statuses = [], []
+    for site in sites:
+        st = stat[site.id]
+        stop_status = WARN if st["ongoing"] else OK
+        blocked_status = ctx.status("blocked_lots", int(st["blocked"]))
+        statuses += [stop_status, blocked_status]
+        rows.append([
+            site.name,
+            _fmt(st["received"], "kg"), _fmt(st["dried"], "kg"), _fmt(st["shipped"], "kg"),
+            _cell(f"{int(st['ongoing'])}", stop_status), _cell(f"{int(st['blocked'])}", blocked_status),
+            f"{int(st['today'])}",
+        ])
+    return _tile(
+        "sites", "Sites", value=len(sites), unit="sites", status=worst(statuses) if statuses else INFO,
+        scope="now", source=source,
+        subtitle=", ".join(f"{site.name} : {_fmt(stat[site.id]['dried'], 'kg')} séchés" for site in sites),
+        detail=[
+            _bars("Kilos séchés par site (clic : le tableau de bord du site)", "kg",
+                  [{"label": site.name, "value": _num(stat[site.id]["dried"]), "href": f"/dashboard?site={site.id}"}
+                   for site in sites]),
+            _table("Comparaison des sites", ["Site", "Reçu", "Séché", "Expédié", "Arrêts en cours", "Lots bloqués",
+                                             "Saisies du jour"], rows),
+        ],
+    )
+
+
 TILES = {
+    "sites": tile_sites,
     "alerts": tile_alerts, "actions": tile_actions, "coverage": reliability_selectors.tile_coverage,
     "mttr": reliability_selectors.tile_mttr, "suppliers": reliability_selectors.tile_suppliers,
     "data_quality": reliability_selectors.tile_data_quality,
@@ -923,16 +1012,24 @@ def default_days(role):
     return DEFAULT_DAYS.get(role, 365)
 
 
-def dashboard(*, user, days=None, now=None):
+def role_tiles(user, site=None):
+    """Tuiles du role. La comparaison des sites n'a de sens que sans filtre de site et avec au moins deux sites."""
+    codes = ROLE_TILES.get(user.role, [])
+    if "sites" in codes and (site is not None or Site.objects.count() < 2):
+        codes = [c for c in codes if c != "sites"]
+    return codes
+
+
+def dashboard(*, user, days=None, now=None, site=None):
     days = days or default_days(user.role)
-    ctx = Context(user=user, days=days, now=now)
-    tiles = [TILES[code](ctx) for code in ROLE_TILES.get(user.role, [])]
+    ctx = Context(user=user, days=days, now=now, site=site)
+    tiles = [TILES[code](ctx) for code in role_tiles(user, site)]
     entries = reliability_selectors.last_entries()
     for tile in tiles:
         tile["last_entry"] = reliability_selectors.last_entry_for(tile["code"], entries)
     # Comparaison : meme calcul sur la periode juste avant (meme duree). Seulement pour les tuiles « sur la
     # periode » : un etat actuel (stock, lots bloques) n'a pas d'historique stocke, donc pas de comparaison.
-    previous_ctx = Context(user=user, days=days, now=ctx.now - datetime.timedelta(days=days))
+    previous_ctx = Context(user=user, days=days, now=ctx.now - datetime.timedelta(days=days), site=site)
     for tile in tiles:
         if tile["scope"] == "period" and not tile["empty"]:
             before = TILES[tile["code"]](previous_ctx)
@@ -940,6 +1037,9 @@ def dashboard(*, user, days=None, now=None):
     return {
         "role": user.role,
         "days": days,
+        "site": site_ref(site),
+        "sites": site_options(user),
+        "site_locked": bool(user.site_id),
         "periods": list(PERIODS),
         "generated_at": ctx.now,
         "granularity": ctx.granularity,

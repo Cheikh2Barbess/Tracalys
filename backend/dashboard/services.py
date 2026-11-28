@@ -66,7 +66,7 @@ def reset_threshold(*, tenant_id, user, code):
 
 
 @transaction.atomic
-def set_targets(*, tenant_id, user, article, year, months, reason_code="", reason_comment=""):
+def set_targets(*, tenant_id, user, article, year, months, reason_code="", reason_comment="", site=None):
     """Cibles d'un article pour les 12 mois d'une annee. `months` = 12 valeurs (unite de base) ou None (pas de cible).
 
     Une cible changee ou retiree passe au journal d'audit (ancienne et nouvelle valeur), avec un evenement. Changer
@@ -91,8 +91,12 @@ def set_targets(*, tenant_id, user, article, year, months, reason_code="", reaso
         if value <= 0:
             raise ValidationError({"months": [f"Mois {index + 1} : la cible doit être positive (vide pour aucune)."]})
         wanted[datetime.date(int(year), index + 1, 1)] = value.quantize(Decimal("0.001"))
-    existing = {t.month: t for t in ProductionTarget.objects.select_for_update().filter(article=article,
-                                                                                         month__year=year)}
+    if site is not None and site.tenant_id != tenant_id:
+        raise ValidationError({"site": ["Site introuvable."]})
+    # Une cible par article, mois et site (site vide = cible de l'entreprise) : la saisie d'un site ne touche pas
+    # celle d'un autre.
+    existing = {t.month: t for t in ProductionTarget.objects.select_for_update().filter(
+        article=article, month__year=year, site=site)}
     touched = [m for m, row in existing.items() if wanted.get(m) != row.quantity]
     reason = ""
     if touched:
@@ -105,7 +109,8 @@ def set_targets(*, tenant_id, user, article, year, months, reason_code="", reaso
     for month in sorted(set(existing) | set(wanted)):
         row, value = existing.get(month), wanted.get(month)
         if row is None:
-            row = ProductionTarget.objects.create(tenant_id=tenant_id, article=article, month=month, quantity=value)
+            row = ProductionTarget.objects.create(tenant_id=tenant_id, article=article, month=month, site=site,
+                                                  quantity=value)
             record_audit(tenant_id=tenant_id, user=user, action="create", entity=row, new_values=_target_values(row))
         elif value is None:
             record_audit(tenant_id=tenant_id, user=user, action="delete", entity=row, old_values=_target_values(row),
@@ -122,11 +127,13 @@ def set_targets(*, tenant_id, user, article, year, months, reason_code="", reaso
         changed.append(month.isoformat())
     if changed:
         publish_event(tenant_id=tenant_id, event_type="dashboard.targets_changed",
-                      payload={"article_id": str(article.id), "months": changed, "reason_code": reason_code})
+                      payload={"article_id": str(article.id), "months": changed, "reason_code": reason_code,
+                               "site_id": str(site.id) if site else None})
 
 
 def _target_values(row):
-    return {"article_id": str(row.article_id), "month": row.month.isoformat(), "quantity": str(row.quantity)}
+    return {"article_id": str(row.article_id), "month": row.month.isoformat(), "quantity": str(row.quantity),
+            "site_id": str(row.site_id) if row.site_id else None}
 
 
 @transaction.atomic

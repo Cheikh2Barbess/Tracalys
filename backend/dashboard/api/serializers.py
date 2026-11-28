@@ -5,6 +5,8 @@ from dashboard.selectors import PERIODS
 
 class DashboardQuerySerializer(serializers.Serializer):
     days = serializers.ChoiceField(choices=PERIODS, required=False)
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
 
 
 class ThresholdSerializer(serializers.Serializer):
@@ -33,18 +35,26 @@ class TargetWriteSerializer(serializers.Serializer):
     reason_code = serializers.CharField(required=False, allow_blank=True, default="",
                                         help_text="Motif obligatoire quand une cible déjà saisie change")
     reason_comment = serializers.CharField(required=False, allow_blank=True, default="")
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
 
 
 class TargetQuerySerializer(serializers.Serializer):
     year = serializers.IntegerField(min_value=2000, max_value=2100, required=False)
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
 
 
 class GapQuerySerializer(serializers.Serializer):
     period = serializers.ChoiceField(choices=["jour", "semaine", "mois"], required=False, default="mois")
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
 
 
 class ReportQuerySerializer(serializers.Serializer):
     month = serializers.CharField(required=False, allow_blank=True, help_text="AAAA-MM, défaut : le mois en cours")
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
 
 
 class ExportSerializer(serializers.Serializer):
@@ -52,3 +62,5 @@ class ExportSerializer(serializers.Serializer):
     month = serializers.CharField(required=False, allow_blank=True)
     tile = serializers.CharField(required=False)
     days = serializers.IntegerField(required=False, default=30)
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")

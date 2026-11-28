@@ -53,6 +53,7 @@ TILE_SOURCES = {
     "stock": ["movement"], "expiry": ["movement"], "coverage": ["movement"], "late_entries": ["movement", "run"],
     "my_entries": ["movement", "run"], "approvals": ["approval"], "line_stops": ["stop"], "mttr": ["stop"],
     "actions": ["action"], "alerts": ["action", "stop", "run"], "data_quality": ["movement", "stop"],
+    "sites": ["reception", "run", "shipment", "stop"],
 }
 
 
@@ -86,14 +87,18 @@ def tile_coverage(ctx):
     articles = list(Article.objects.filter(is_active=True, article_type__in=[Article.Type.MATIERE,
                                                                                Article.Type.EMBALLAGE]).order_by("name"))
     stock = defaultdict(Decimal)
-    for lot in lot_selectors.lots().filter(balance__gt=0, status=Lot.Status.DISPONIBLE,
-                                           article__in=articles):
+    lots = lot_selectors.lots().filter(balance__gt=0, status=Lot.Status.DISPONIBLE, article__in=articles)
+    if ctx.site_id:
+        lots = lots.filter(site_id=ctx.site_id)
+    for lot in lots:
         stock[lot.article_id] += lot.balance
     since = ctx.now - datetime.timedelta(days=COVERAGE_WINDOW_DAYS)
     used = defaultdict(Decimal)
-    for article_id, quantity in Movement.objects.filter(
-            movement_type=Movement.Type.CONSOMMATION, occurred_at__gte=since, occurred_at__lte=ctx.now,
-            reversed_by__isnull=True, lot__article__in=articles).values_list("lot__article_id", "quantity"):
+    consumed = Movement.objects.filter(movement_type=Movement.Type.CONSOMMATION, occurred_at__gte=since,
+                                       occurred_at__lte=ctx.now, reversed_by__isnull=True, lot__article__in=articles)
+    if ctx.site_id:
+        consumed = consumed.filter(lot__site_id=ctx.site_id)
+    for article_id, quantity in consumed.values_list("lot__article_id", "quantity"):
         used[article_id] -= quantity
     rows, rated = [], []
     for a in articles:
@@ -148,7 +153,8 @@ def tile_mttr(ctx):
               "d'une panne. MTBF : heures de marche déclarées divisées par le nombre de pannes.")
     threshold = ctx.threshold("mttr_hours")
     breakdowns = [production_selectors.decorate_stop(s, now=ctx.now)
-                  for s in production_selectors.line_stops(start=ctx.start, end=ctx.now, include_cancelled=False)
+                  for s in production_selectors.line_stops(start=ctx.start, end=ctx.now, include_cancelled=False,
+                                                           site_id=ctx.site_id)
                   .filter(ended_at__isnull=False, ended_at__gte=ctx.start,
                           cause_code__in=production_reasons.BREAKDOWNS)]
     if not breakdowns:
@@ -264,12 +270,15 @@ def tile_data_quality(ctx):
     source = ("Contrôles automatiques sur les saisies : ils signalent ce qui semble faux ou incomplet, sans rien "
               "modifier. À vérifier puis corriger (annulation et nouvelle saisie).")
     stops = [production_selectors.decorate_stop(s, now=ctx.now)
-             for s in production_selectors.line_stops(start=ctx.start, end=ctx.now, include_cancelled=False)]
+             for s in production_selectors.line_stops(start=ctx.start, end=ctx.now, include_cancelled=False,
+                                                      site_id=ctx.site_id)]
     forgotten = [s for s in stops if s.ongoing and s.duration_hours > FORGOTTEN_STOP_HOURS]
     other = [s for s in stops if s.cause_code == production_reasons.OTHER]
     no_parcel = [m for m in ctx.receptions if m.lot.article.article_type == Article.Type.MATIERE and not m.lot.parcel_id]
-    future = list(Movement.objects.filter(created_at__gte=ctx.start,
-                                          occurred_at__gt=F("created_at") + FUTURE_TOLERANCE).select_related("lot")[:20])
+    future = Movement.objects.filter(created_at__gte=ctx.start, occurred_at__gt=F("created_at") + FUTURE_TOLERANCE)
+    if ctx.site_id:
+        future = future.filter(lot__site_id=ctx.site_id)
+    future = list(future.select_related("lot")[:20])
     not_kg = list(Article.objects.filter(is_active=True, article_type__in=[Article.Type.SEMI_FINI, Article.Type.FINI])
                   .exclude(base_unit=Article.Unit.KG).order_by("name"))
     checks = [

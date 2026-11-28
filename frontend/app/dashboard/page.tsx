@@ -5,13 +5,15 @@
 // seuils de l'entreprise (valeurs par defaut signalees). Un clic agrandit la tuile en plein ecran avec ses
 // courbes, ses barres (goulot par etape) et le detail.
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/AppShell";
 import { Detail, DetailView, round, Sparkline } from "@/components/Charts";
 import { errorText } from "@/components/Codes";
 import { Icon, IconName } from "@/components/Icon";
 import { Status, StatusBadge, STATUS_META } from "@/components/Status";
-import { api, download } from "@/lib/api";
+import { SiteFilter, SiteRef, initialSite, storeSite, withSite } from "@/components/SiteFilter";
+import { api, ApiError, download } from "@/lib/api";
 import { Threshold, thresholdText } from "@/lib/thresholds";
 
 type Tile = {
@@ -37,7 +39,16 @@ type Tile = {
   // Derniere saisie qui nourrit la tuile : les chiffres sont-ils frais ?
   last_entry: { at: string; by: string | null; what: string } | null;
 };
-type Dashboard = { role: string; days: number; periods: number[]; generated_at: string; tiles: Tile[] };
+type Dashboard = {
+  role: string;
+  days: number;
+  periods: number[];
+  generated_at: string;
+  tiles: Tile[];
+  site: SiteRef | null;
+  sites: SiteRef[];
+  site_locked: boolean;
+};
 
 const PERIOD_LABELS: Record<number, string> = { 7: "7 derniers jours", 30: "30 derniers jours", 90: "3 derniers mois", 365: "12 derniers mois" };
 const PREVIOUS_LABELS: Record<number, string> = { 7: "7 jours d'avant", 30: "30 jours d'avant", 90: "3 mois d'avant", 365: "12 mois d'avant" };
@@ -172,7 +183,7 @@ function TileCard({ tile, days, onOpen }: { tile: Tile; days: number; onOpen: ()
   );
 }
 
-function FullScreen({ tile, days, onClose, canExport }: { tile: Tile; days: number; onClose: () => void; canExport: boolean }) {
+function FullScreen({ tile, days, site, onClose, canExport }: { tile: Tile; days: number; site: string; onClose: () => void; canExport: boolean }) {
   const [exportError, setExportError] = useState<string | null>(null);
   const hasTable = tile.detail.some((d) => d.kind === "table" || d.kind === "tabs");
   const close = useRef<HTMLButtonElement>(null);
@@ -231,7 +242,7 @@ function FullScreen({ tile, days, onClose, canExport }: { tile: Tile; days: numb
                 <button
                   type="button"
                   onClick={() =>
-                    download("dashboard/export/", { kind: "tile", tile: tile.code, days }, `tracalys-${tile.code}.csv`)
+                    download("dashboard/export/", { kind: "tile", tile: tile.code, days, site: site || null }, `tracalys-${tile.code}.csv`)
                       .then(() => setExportError(null))
                       .catch((e) => setExportError(errorText(e)))
                   }
@@ -255,20 +266,46 @@ function FullScreen({ tile, days, onClose, canExport }: { tile: Tile; days: numb
 }
 
 export default function DashboardPage() {
+  return (
+    <Suspense fallback={<p>Chargement...</p>}>
+      <DashboardScreen />
+    </Suspense>
+  );
+}
+
+function DashboardScreen() {
   const { me } = useSession();
+  const params = useSearchParams();
   const [data, setData] = useState<Dashboard | null>(null);
   const [days, setDays] = useState<number | null>(null);
+  const [site, setSite] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Au chargement, et quand un lien change le site dans l'adresse (barre « Kilos séchés par site »).
+  const urlSite = params.get("site");
+  useEffect(() => {
+    setSite(initialSite());
+    setOpen(null);
+  }, [urlSite]);
+
   const load = useCallback(() => {
-    api<Dashboard>(`dashboard/${days ? `?days=${days}` : ""}`)
+    if (site === null) return;
+    api<Dashboard>(withSite(`dashboard/${days ? `?days=${days}` : ""}`, site))
       .then((d) => {
         setData(d);
         setError(null);
       })
-      .catch((e) => setError(errorText(e)));
-  }, [days]);
+      .catch((e) => {
+        // Site oublie (supprime, ou plus le droit) : on revient a toute l'entreprise.
+        if (e instanceof ApiError && e.status === 404 && site) {
+          storeSite("");
+          setSite("");
+          return;
+        }
+        setError(errorText(e));
+      });
+  }, [days, site]);
   useEffect(() => {
     if (me) load();
   }, [me, load]);
@@ -283,6 +320,9 @@ export default function DashboardPage() {
         <h1>Tableau de bord</h1>
         <span className="dash-role">{ROLE_TITLES[me.role] || me.role}</span>
         <div className="dash-tools">
+          {data && (
+            <SiteFilter sites={data.sites} value={data.site?.id || ""} locked={data.site_locked} onChange={setSite} />
+          )}
           {data && (
             <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
               <span className="muted">Période</span>
@@ -340,7 +380,7 @@ export default function DashboardPage() {
           <TileCard key={t.code} tile={t} days={data.days} onOpen={() => setOpen(t.code)} />
         ))}
       </div>
-      {tile && data && <FullScreen tile={tile} days={data.days} onClose={onClose} canExport={me.role !== "operateur"} />}
+      {tile && data && <FullScreen tile={tile} days={data.days} site={data.site?.id || ""} onClose={onClose} canExport={me.role !== "operateur"} />}
     </main>
   );
 }

@@ -22,7 +22,9 @@ OPEN = (Action.Status.OUVERTE, Action.Status.EN_COURS)
 STATUS_ORDER = {"bad": 0, "warn": 1, "info": 2, "ok": 3}
 
 
-def actions(*, status="open", user=None, mine=False):
+def actions(*, status="open", user=None, mine=False, site_id=None):
+    """Actions. `site_id` : celles rattachees a ce site (par l'arret, l'equipement ou le lot), plus celles qui ne
+    touchent aucun site (une action sur un produit vaut pour toute l'entreprise)."""
     qs = Action.objects.select_related("responsible", "created_by", "closed_by", "cancelled_by", "equipment",
                                        "lot", "article", "line_stop").order_by("due_date", "-created_at")
     if status == "open":
@@ -31,11 +33,17 @@ def actions(*, status="open", user=None, mine=False):
         qs = qs.filter(status=status)
     if mine and user is not None:
         qs = qs.filter(Q(responsible=user) | Q(created_by=user))
+    if site_id:
+        qs = qs.filter(
+            Q(line_stop__site_id=site_id) | Q(equipment__site_id=site_id) | Q(lot__site_id=site_id)
+            | (Q(line_stop__site__isnull=True) & Q(equipment__site__isnull=True) & Q(lot__site__isnull=True))
+        )
     return qs
 
 
-def action_or_404(action_id):
-    found = actions(status="all").filter(pk=action_id).first()
+def action_or_404(action_id, user=None):
+    """Une action. Pour un utilisateur rattache a un site, une action d'un autre site est introuvable."""
+    found = actions(status="all", site_id=getattr(user, "site_id", None)).filter(pk=action_id).first()
     if found is None:
         raise Http404
     return decorate(found)
@@ -60,10 +68,10 @@ def decorate(a, today=None):
     return a
 
 
-def _open_index():
+def _open_index(site_id=None):
     """Actions ouvertes par lien (arret, lot, produit, equipement), pour dire si une alerte est deja couverte."""
     index = {}
-    for a in actions(status="open"):
+    for a in actions(status="open", site_id=site_id):
         for key in (("stop", a.line_stop_id), ("lot", a.lot_id), ("article", a.article_id)):
             if key[1] and key not in index:
                 index[key] = a
@@ -78,12 +86,12 @@ def _covered(index, key):
                 a.subject_code, a.comment)}
 
 
-def alerts(*, status, target_rows):
+def alerts(*, status, target_rows, site_id=None):
     """Alertes du moment, la plus grave d'abord. `status(code, valeur)` colore selon les seuils de l'entreprise.
     `target_rows` : produits du mois avec leur atteinte de cible (dashboard.gap_selectors.products)."""
     now = timezone.now()
     today = timezone.localdate()
-    index = _open_index()
+    index = _open_index(site_id)
     found = []
     for p in target_rows:
         if p["status"] not in ("bad", "warn"):
@@ -96,7 +104,7 @@ def alerts(*, status, target_rows):
             "create": {"action_type": "production", "subject_code": "rattraper_retard", "article": p["article_id"]},
             "open_action": _covered(index, ("article", uuid.UUID(str(p["article_id"])))),
         })
-    for stop in production_selectors.line_stops(include_cancelled=False).filter(ended_at__isnull=True):
+    for stop in production_selectors.line_stops(include_cancelled=False, site_id=site_id).filter(ended_at__isnull=True):
         production_selectors.decorate_stop(stop, now=now)
         level = status("ongoing_stop_hours", stop.duration_hours)
         if level not in ("bad", "warn"):
@@ -110,14 +118,17 @@ def alerts(*, status, target_rows):
             "open_action": _covered(index, ("stop", stop.id)),
         })
     # Comme la tuile « Lots bloqués » : seulement les lots qui ont encore du stock (sans stock, rien a decider).
-    for lot in lot_selectors.lots().filter(status=Lot.Status.BLOQUE, balance__gt=0).order_by("code"):
+    blocked = lot_selectors.lots().filter(status=Lot.Status.BLOQUE, balance__gt=0)
+    if site_id:
+        blocked = blocked.filter(site_id=site_id)
+    for lot in blocked.order_by("code"):
         found.append({
             "code": "blocked_lot", "status": "warn", "at": None,
             "title": f"Lot {lot.code} bloqué", "detail": lot.article.name, "href": "/validations",
             "create": {"action_type": "qualite", "subject_code": "decider_lot", "lot": str(lot.id)},
             "open_action": _covered(index, ("lot", lot.id)),
         })
-    for a in actions(status="open").filter(due_date__lt=today):
+    for a in actions(status="open", site_id=site_id).filter(due_date__lt=today):
         decorate(a, today)
         found.append({
             "code": "late_action", "status": "bad", "at": None,
@@ -131,7 +142,7 @@ def alerts(*, status, target_rows):
     return sorted(found, key=lambda x: STATUS_ORDER.get(x["status"], 9))
 
 
-def current_alerts(status=None):
+def current_alerts(status=None, site_id=None):
     """Alertes du moment avec les seuils de l'entreprise. `status(code, valeur)` peut etre fourni par l'appelant
     (le tableau de bord a deja ses seuils), sinon il est construit ici."""
     from dashboard import gap_selectors
@@ -144,5 +155,5 @@ def current_alerts(status=None):
         def status(code, value):
             return status_for(value, direction=t[code]["direction"], green=t[code]["green"], red=t[code]["red"])
 
-    rows = gap_selectors.products(lambda pct: status("target_attainment_pct", pct), "mois")["products"]
-    return alerts(status=status, target_rows=rows)
+    rows = gap_selectors.products(lambda pct: status("target_attainment_pct", pct), "mois", site_id=site_id)["products"]
+    return alerts(status=status, target_rows=rows, site_id=site_id)

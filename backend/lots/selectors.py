@@ -10,6 +10,7 @@ from django.db.models.functions import Coalesce
 from django.http import Http404
 
 from catalog.models import Article, Parcel, Partner
+from core.sites import check_user_site, locked_site_id, on_user_site
 from lots.models import ApprovalRequest, Lot, LotLink, Movement
 from tenants.models import User
 
@@ -34,9 +35,18 @@ def lots(*, article_id=None, status=None, search=None):
 
 
 def lot_or_404(*, lot_id):
+    """Lot, quel que soit le site : la fiche d'un lot fait partie de la tracabilite (toute l'entreprise)."""
     lot = lots().filter(pk=lot_id).first()
     if lot is None:  # inexistant OU appartenant a un autre client
         raise Http404
+    return lot
+
+
+def lot_to_act_on_or_404(*, user, lot_id):
+    """Lot sur lequel l'utilisateur agit (blocage, controle, transfert, demande) : un lot d'un autre site est
+    introuvable pour un utilisateur rattache a un site."""
+    lot = lot_or_404(lot_id=lot_id)
+    check_user_site(user, lot.site_id)
     return lot
 
 
@@ -111,7 +121,7 @@ def approval_requests(*, user, status=None):
         qs = qs.filter(requested_by=user)
     if status:
         qs = qs.filter(status=status)
-    return qs
+    return on_user_site(qs, user, "lot__site_id")
 
 
 def approval_or_404(*, user, request_id):
@@ -167,7 +177,7 @@ def recent_receptions(*, user, limit=50):
     )
     if user.role == User.Role.OPERATEUR:
         qs = qs.filter(user=user)
-    return qs[:limit]
+    return on_user_site(qs, user, "lot__site_id")[:limit]
 
 
 # Rapport de rappel ------------------------------------------------------------
@@ -198,13 +208,14 @@ def last_quality_checks(lot_ids):
     return latest
 
 
-def transfers(*, limit=100):
+def transfers(*, user=None, limit=100):
+    """Transferts. Un utilisateur rattache a un site voit ceux qui partent de son site ou y arrivent."""
     from lots.models import LotTransfer
 
-    return (
-        LotTransfer.objects.select_related("source_lot", "lot__article", "from_site", "to_site", "user")
-        .order_by("-occurred_at", "-created_at")[:limit]
-    )
+    qs = LotTransfer.objects.select_related("source_lot", "lot__article", "from_site", "to_site", "user")
+    if locked_site_id(user):
+        qs = qs.filter(Q(from_site_id=user.site_id) | Q(to_site_id=user.site_id))
+    return qs.order_by("-occurred_at", "-created_at")[:limit]
 
 
 def transferable_lots():

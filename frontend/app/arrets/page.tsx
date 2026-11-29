@@ -204,6 +204,9 @@ function Arrets() {
         </section>
       )}
 
+      {/* Grand ecran : saisie a gauche, liste a droite. Sinon l'un sous l'autre. */}
+      <div className="work-split split-xl">
+      <div className="work-form">
       {canDeclare && options && (
         <form key={formKey} onSubmit={onDeclare} className="detail-block" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, maxWidth: 860 }}>
           <h3 className="detail-answer">Déclarer un arrêt</h3>
@@ -270,6 +273,8 @@ function Arrets() {
         </form>
       )}
 
+      </div>
+      <div className="work-list">
       <section className="detail-block">
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", marginBottom: 10 }}>
           <h3 className="detail-answer" style={{ margin: 0 }}>
@@ -364,6 +369,8 @@ function Arrets() {
           </div>
         )}
       </section>
+      </div>
+      </div>
     </main>
   );
 }

@@ -103,6 +103,9 @@ export default function Transferts() {
           {error}
         </p>
       )}
+      {/* Grand ecran : saisie a gauche, liste a droite. Sinon l'un sous l'autre. */}
+      <div className="work-split split-xl">
+      <div className="work-form">
       {canTransfer && options && options.sites.length < 2 && (
         <p>Il faut au moins deux sites pour transférer un lot. Ajoutez-les dans les référentiels.</p>
       )}
@@ -110,7 +113,7 @@ export default function Transferts() {
         <form key={formKey} onSubmit={onSubmit} style={{ display: "grid", gap: 12, maxWidth: 860, border: "1px solid var(--line)", borderRadius: "var(--radius)", background: "var(--surface)", padding: 12 }}>
           <label>
             <strong>1. Lot</strong>{" "}
-            <select value={lotId} onChange={(e) => setLotId(e.target.value)} required style={{ ...big, maxWidth: 600 }}>
+            <select value={lotId} onChange={(e) => setLotId(e.target.value)} required style={{ ...big, maxWidth: "min(600px, 100%)" }}>
               <option value="">(choisir)</option>
               {options.lots.map((l) => (
                 <option key={l.id} value={l.id}>
@@ -163,6 +166,8 @@ export default function Transferts() {
           )}
         </form>
       )}
+      </div>
+      <div className="work-list">
       <h2>Derniers transferts</h2>
       {rows.length === 0 ? (
         <p>Aucun transfert.</p>
@@ -198,6 +203,8 @@ export default function Transferts() {
           </tbody>
         </table>
       )}
+      </div>
+      </div>
     </main>
   );
 }

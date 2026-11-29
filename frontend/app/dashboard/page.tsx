@@ -312,7 +312,11 @@ function FullScreen({
         {tile.empty ? (
           <p className="muted">Aucune saisie sur la période : rien n&apos;est calculé tant qu&apos;il n&apos;y a pas de donnée.</p>
         ) : (
-          tile.detail.map((d, i) => <DetailView key={i} detail={d} />)
+          <div className="overlay-details">
+            {tile.detail.map((d, i) => (
+              <DetailView key={i} detail={d} />
+            ))}
+          </div>
         )}
       </div>
     </div>

@@ -82,7 +82,7 @@ export default function Seuils() {
       </p>
       {message && <p className="notice" role="status">{message}</p>}
       {fictive !== null && (
-        <section style={{ border: "1px dashed var(--line-strong)", borderRadius: 8, padding: 12, display: "grid", gap: 8, maxWidth: 900, marginBottom: 16 }}>
+        <section style={{ border: "1px dashed var(--line-strong)", borderRadius: 8, padding: 12, display: "grid", gap: 8, marginBottom: 16 }}>
           <strong>
             Indicateurs à venir, en chiffres fictifs <FictiveBadge />
           </strong>
@@ -99,7 +99,7 @@ export default function Seuils() {
         </section>
       )}
       {error && <p role="alert">{error}</p>}
-      <div style={{ display: "grid", gap: 12, maxWidth: 900 }}>
+      <div className="card-grid card-grid-wide">
         {rows.map((r) => (
           <form key={`${r.code}-${r.green}-${r.red}`} onSubmit={(e) => onSave(e, r.code)} style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12, display: "grid", gap: 8 }}>
             <strong>

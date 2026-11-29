@@ -402,7 +402,9 @@ summary {
 }
 
 .content main {
-  max-width: 1400px;
+  /* Toute la largeur disponible : les grilles se remplissent, rien n'est bride a droite. Les paragraphes de texte
+     gardent leur propre largeur de lecture. */
+  max-width: none;
 }
 
 /* Petit ecran : le menu passe en haut, sur plusieurs lignes. */
@@ -855,7 +857,6 @@ th[aria-sort="descending"] .sort-btn .icon {
 }
 
 .overlay-inner {
-  max-width: 1100px;
   margin: 0 auto;
 }
 
@@ -1178,4 +1179,83 @@ form label { max-width: 100%; min-width: 0; }
 .stock-levels td:nth-last-child(-n + 2),
 .stock-levels th {
   white-space: nowrap;
+}
+
+
+/* Occupation de la largeur --------------------------------------------------------------------------------------
+   Saisie a gauche (largeur de formulaire lisible), liste a droite, des que l'ecran le permet. Sans formulaire
+   (role en lecture), la liste prend toute la largeur. Sur un ecran plus etroit, l'un sous l'autre. */
+.work-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 24px;
+  align-items: start;
+}
+.work-form:empty {
+  display: none;
+}
+/* Une liste plus large que sa colonne defile dans sa colonne, jamais la page. */
+.work-list,
+.work-form {
+  min-width: 0;
+}
+.work-list {
+  overflow-x: auto;
+}
+.work-form > form,
+.work-form > section,
+.work-form > div {
+  max-width: none !important;
+}
+@media (min-width: 1600px) {
+  .work-split:not(.split-xl):has(> .work-form:not(:empty)) {
+    grid-template-columns: minmax(560px, 820px) minmax(0, 1fr);
+  }
+  .work-split:not(.split-xl) > div > :first-child {
+    margin-top: 0;
+  }
+}
+/* Liste en tableau large (receptions, etapes, transferts, utilisateurs, arrets) : cote a cote seulement sur tres
+   grand ecran, sinon le tableau serait trop serre. En dessous, il prend toute la largeur sous le formulaire. */
+@media (min-width: 2200px) {
+  .work-split.split-xl:has(> .work-form:not(:empty)) {
+    grid-template-columns: minmax(560px, 860px) minmax(0, 1fr);
+  }
+  .work-split.split-xl > div > :first-child {
+    margin-top: 0;
+  }
+}
+
+/* Cartes (actions, alertes, passations, blocs du pipeline) : autant de colonnes que la largeur en tient. */
+.card-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+  align-items: start;
+}
+.card-grid-wide {
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 620px), 1fr));
+}
+.block-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
+  align-items: start;
+}
+
+/* Plein ecran d'une tuile : courbes et tableaux cote a cote quand la largeur le permet. */
+.overlay-details {
+  display: grid;
+  gap: 0 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 760px), 1fr));
+  align-items: start;
+}
+.overlay-details > * {
+  min-width: 0;
+}
+/* Un tableau de 6 colonnes ou plus prend toute la largeur du plein ecran, pour rester lisible sans defilement. */
+.overlay-details > :has(th:nth-child(6)) {
+  grid-column: 1 / -1;
 }

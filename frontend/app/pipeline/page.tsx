@@ -85,8 +85,9 @@ export default function PipelinePage() {
           </span>
         ))}
       </p>
+      <div className="block-grid">
       {blocks.map((b) => (
-        <section key={b.number} style={{ border: "1px solid var(--line)", borderRadius: "var(--radius)", background: "var(--surface)", padding: "8px 12px", margin: "10px 0", maxWidth: 760 }}>
+        <section key={b.number} style={{ border: "1px solid var(--line)", borderRadius: "var(--radius)", background: "var(--surface)", padding: "8px 12px", margin: 0, minWidth: 0 }}>
           <h2 style={{ fontSize: "1.1em", margin: "4px 0 8px" }}>
             {b.number}. {b.label}
           </h2>
@@ -109,6 +110,7 @@ export default function PipelinePage() {
           ))}
         </section>
       ))}
+      </div>
       {isAdmin ? (
         <p>
           <button type="button" onClick={save} disabled={Object.keys(changes).length === 0}>

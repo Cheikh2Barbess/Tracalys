@@ -471,6 +471,9 @@ export default function Receptions() {
       </p>
       {message && <p className="notice" role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}
+      {/* Grand ecran : saisie a gauche, liste a droite. Sinon l'un sous l'autre. */}
+      <div className="work-split split-xl">
+      <div className="work-form">
       <h2>Enregistrer une livraison</h2>
       {options === null ? (
         <p>Chargement des listes...</p>
@@ -482,6 +485,8 @@ export default function Receptions() {
       ) : (
         <ReceptionForm key={formKey} options={options} onDone={created} />
       )}
+      </div>
+      <div className="work-list">
       <h2>{me.role === "operateur" ? "Mes dernières réceptions" : "Dernières réceptions"}</h2>
       <p style={{ color: "var(--muted)" }}>
         Une erreur ? Annulez la réception tant que le lot n&apos;a pas servi, puis enregistrez-la à nouveau. Rien n&apos;est effacé :
@@ -517,6 +522,8 @@ export default function Receptions() {
           </tbody>
         </table>
       )}
+      </div>
+      </div>
     </main>
   );
 }

@@ -496,6 +496,9 @@ export default function Production() {
       </p>
       {message && <p className="notice" role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}
+      {/* Grand ecran : saisie a gauche, liste a droite. Sinon l'un sous l'autre. */}
+      <div className="work-split split-xl">
+      <div className="work-form">
       {canDeclare && options && (
         <DeclareForm
           key={formKey}
@@ -511,6 +514,8 @@ export default function Production() {
           }}
         />
       )}
+      </div>
+      <div className="work-list">
       <h2>Dernières étapes</h2>
       {runs.length === 0 ? (
         <p>Aucune étape déclarée.</p>
@@ -582,6 +587,8 @@ export default function Production() {
           </tbody>
         </table>
       )}
+      </div>
+      </div>
     </main>
   );
 }

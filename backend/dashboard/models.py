@@ -112,3 +112,21 @@ class SavedView(TenantModel):
 
     def __str__(self):
         return self.label
+
+
+class StockLevel(TenantModel):
+    """Seuils de stock d'un article, en unite de base : minimum (rupture proche), stock de securite, maximum
+    (surstock). Saisis par l'Admin. Site vide = seuils de l'entreprise. Un seuil vide ne s'applique pas."""
+
+    article = models.ForeignKey("catalog.Article", on_delete=models.PROTECT, related_name="+")
+    site = models.ForeignKey("tenants.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    minimum = models.DecimalField("stock minimum", max_digits=18, decimal_places=3, null=True, blank=True)
+    safety = models.DecimalField("stock de sécurité", max_digits=18, decimal_places=3, null=True, blank=True)
+    maximum = models.DecimalField("stock maximum", max_digits=18, decimal_places=3, null=True, blank=True)
+
+    class Meta:
+        verbose_name = "seuils de stock"
+        constraints = [
+            models.UniqueConstraint(fields=["tenant", "article", "site"], nulls_distinct=False,
+                                    name="stocklevel_unique_article_site"),
+        ]

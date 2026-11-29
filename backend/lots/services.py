@@ -15,7 +15,7 @@ from audit.services import record_audit
 from catalog.models import Article, OrganicStatus
 from events.services import publish_event
 from lots import reasons, selectors
-from lots.models import ApprovalRequest, Lot, LotLink, LotTransfer, Movement, QualityCheck
+from lots.models import ApprovalRequest, FefoDeviation, Lot, LotLink, LotTransfer, Movement, QualityCheck
 from production.pipeline import require_module
 from tenants.models import User
 
@@ -242,7 +242,7 @@ def receive_lot(*, tenant_id, user, article, supplier, supplier_lot_code, quanti
 
 @transaction.atomic
 def record_exit(*, tenant_id, user, lot_id, movement_type, quantity, partner=None, reason="", occurred_at=None,
-                late_reason_code="", late_comment=""):
+                late_reason_code="", late_comment="", fefo_exclude=()):
     """Brique commune des sorties (consommation, expedition, rebut...). Appelee par les futures US-07 et US-09."""
     if movement_type not in Movement.EXIT_TYPES:
         raise ValidationError({"movement_type": ["Type de sortie invalide."]})
@@ -271,9 +271,26 @@ def record_exit(*, tenant_id, user, lot_id, movement_type, quantity, partner=Non
         tenant_id=tenant_id, user=user, lot=lot, movement_type=movement_type, quantity=-quantity, partner=partner,
         reason=reason, occurred_at=occurred_at, late_reason_code=late_reason_code, late_comment=late_comment,
     )
+    if movement_type in (Movement.Type.CONSOMMATION, Movement.Type.EXPEDITION):
+        _check_fefo(tenant_id=tenant_id, lot=lot, movement=movement, exclude=fefo_exclude)
     if balance - quantity == 0:
         publish_event(tenant_id=tenant_id, event_type="lot.depleted", payload={"lot_id": str(lot.id)})
     return movement
+
+
+def _check_fefo(*, tenant_id, lot, movement, exclude):
+    """Trace l'ecart quand un lot plus tot perime restait utilisable (premier perime, premier sorti). Ne bloque pas
+    : le lot plus ancien peut etre inaccessible ou promis a un client. Verifie au moment de la saisie."""
+    older = selectors.fefo_older_lot(lot, exclude=exclude, shipping=movement.movement_type == Movement.Type.EXPEDITION)
+    if older is None:
+        return
+    deviation = FefoDeviation.objects.create(
+        tenant_id=tenant_id, movement=movement, lot=lot, older_lot=older,
+        days_earlier=(lot.expiry_date - older.expiry_date).days,
+    )
+    publish_event(tenant_id=tenant_id, event_type="lot.fefo_bypassed", payload={
+        "movement_id": str(movement.id), "lot_id": str(lot.id), "older_lot_id": str(older.id),
+        "days_earlier": deviation.days_earlier})
 
 
 @transaction.atomic

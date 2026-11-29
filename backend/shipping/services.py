@@ -101,6 +101,7 @@ def create_shipment(*, tenant_id, user, customer, lines, shipped_at=None, contai
         movement = lots.record_exit(
             tenant_id=tenant_id, user=user, lot_id=lot.id, movement_type=Movement.Type.EXPEDITION, quantity=base,
             partner=customer, occurred_at=shipped_at, late_reason_code=late_reason_code, late_comment=late_comment,
+            fefo_exclude={l.id for l, _, _ in lines},
         )
         ShipmentLine.objects.create(tenant_id=tenant_id, shipment=shipment, lot=lot, quantity=base, movement=movement)
     record_audit(tenant_id=tenant_id, user=user, action="create", entity=shipment, new_values=_values(shipment))

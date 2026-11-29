@@ -1144,3 +1144,38 @@ form label { max-width: 100%; min-width: 0; }
 
 /* Site (usine) affiche quand le compte y est rattache, ou quand un ecran est filtre sur un site. */
 .site-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-weight: 600; white-space: nowrap; }
+
+/* FEFO : lot a prendre en premier (pastille) et rappel quand un lot plus ancien attend (jaune, sans bloquer). */
+.fefo-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #abefc6;
+  border-radius: 999px;
+  padding: 0 8px;
+  color: #085d3a;
+  background: #ecfdf3;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.notice.fefo-note {
+  background: #fffaeb;
+  border-color: #fedf89;
+  color: #93370d;
+}
+
+/* Seuils de stock : cases de saisie etroites, alignees a droite comme les nombres. */
+.stock-levels input {
+  width: 80px;
+  text-align: right;
+}
+
+.stock-levels td:first-child {
+  min-width: 190px;
+}
+
+.stock-levels td:nth-last-child(-n + 2),
+.stock-levels th {
+  white-space: nowrap;
+}

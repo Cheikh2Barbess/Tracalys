@@ -128,3 +128,30 @@ export function LateFlag({ late }: { late: boolean }) {
     </span>
   ) : null;
 }
+
+// FEFO (premier perime, premier sorti) : le lot qui expire le plus tot, par article et par site, part en premier.
+export type FefoLot = {
+  id: string;
+  code: string;
+  article_name: string;
+  site: string | null;
+  expiry_date: string | null;
+  fefo_first: boolean;
+};
+
+export function FefoBadge({ lot }: { lot: FefoLot }) {
+  if (!lot.fefo_first) return null;
+  return (
+    <span className="fefo-badge" title="Ce lot expire le plus tôt pour cet article sur ce site : à prendre en premier">
+      FEFO : en premier
+    </span>
+  );
+}
+
+// Lot plus ancien a prendre avant celui-ci (meme article, meme site), ou null. `sameArticle` compare les articles.
+export function fefoWarning<T extends FefoLot>(lot: T | undefined, lots: T[], sameArticle: (a: T, b: T) => boolean) {
+  if (!lot || lot.fefo_first || !lot.expiry_date) return null;
+  const first = lots.find((l) => l.fefo_first && l.id !== lot.id && (l.site || "") === (lot.site || "") && sameArticle(l, lot));
+  if (!first) return null;
+  return `Le lot ${first.code} (date ${day(first.expiry_date!)}) expire plus tôt que ${lot.code} (date ${day(lot.expiry_date)}). Prenez-le d'abord si possible : sinon Tracalys enregistre un écart au FEFO, sans bloquer la saisie.`;
+}

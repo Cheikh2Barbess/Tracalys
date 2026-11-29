@@ -90,3 +90,42 @@ class SavedViewSerializer(serializers.Serializer):
     equipment = serializers.UUIDField(source="equipment_id", allow_null=True)
     shift = serializers.CharField(source="shift_code")
     is_default = serializers.BooleanField()
+
+
+class StockLevelQuerySerializer(serializers.Serializer):
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
+
+
+class StockLevelWriteSerializer(serializers.Serializer):
+    article = serializers.UUIDField()
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site (usine). Vide : seuils de l'entreprise.")
+    minimum = serializers.DecimalField(max_digits=18, decimal_places=3, required=False, allow_null=True, default=None)
+    safety = serializers.DecimalField(max_digits=18, decimal_places=3, required=False, allow_null=True, default=None)
+    maximum = serializers.DecimalField(max_digits=18, decimal_places=3, required=False, allow_null=True, default=None)
+
+    def to_internal_value(self, data):
+        # Une case videe dans l'ecran arrive en texte vide : pas de seuil.
+        if hasattr(data, "copy"):
+            data = data.copy()
+            for field in ("minimum", "safety", "maximum"):
+                if data.get(field) == "":
+                    data[field] = None
+        return super().to_internal_value(data)
+
+
+class StockLevelRowSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    code = serializers.CharField()
+    name = serializers.CharField()
+    article_type = serializers.CharField()
+    unit = serializers.CharField()
+    stock = serializers.DecimalField(max_digits=18, decimal_places=3)
+    daily_exits = serializers.DecimalField(max_digits=18, decimal_places=3, allow_null=True)
+    cover_days = serializers.DecimalField(max_digits=12, decimal_places=1, allow_null=True)
+    minimum = serializers.DecimalField(max_digits=18, decimal_places=3, allow_null=True)
+    safety = serializers.DecimalField(max_digits=18, decimal_places=3, allow_null=True)
+    maximum = serializers.DecimalField(max_digits=18, decimal_places=3, allow_null=True)
+    status = serializers.CharField(allow_null=True)
+    status_label = serializers.CharField()

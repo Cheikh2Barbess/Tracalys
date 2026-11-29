@@ -78,6 +78,8 @@ const TILE_ICONS: Record<string, IconName> = {
   alerts: "bell-ring",
   actions: "list-checks",
   coverage: "package",
+  stock_levels: "chevrons-up-down",
+  fefo: "calendar-clock",
   mttr: "wrench",
   suppliers: "users",
   data_quality: "file-check",
@@ -456,6 +458,10 @@ function DashboardScreen() {
               Cibles de production
             </Link>
           )}
+          <Link href="/dashboard/stocks" className="btn-link">
+            <Icon name="boxes" size={16} />
+            Seuils de stock
+          </Link>
           {me.role === "admin" && (
             <Link href="/dashboard/seuils" className="btn-link">
               <Icon name="sliders-horizontal" size={16} />

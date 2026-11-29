@@ -1,4 +1,4 @@
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
@@ -9,7 +9,7 @@ from core.api import TenantAPIView
 from catalog.models import Article
 from dashboard import reasons as target_reasons
 from dashboard import filters as dashboard_filters
-from dashboard import gap_selectors, product_selectors, report_selectors, selectors, services
+from dashboard import gap_selectors, product_selectors, report_selectors, selectors, services, stock_selectors
 from dashboard.api.serializers import (
     DashboardQuerySerializer,
     ExportSerializer,
@@ -18,6 +18,9 @@ from dashboard.api.serializers import (
     ReportQuerySerializer,
     SavedViewSerializer,
     SavedViewWriteSerializer,
+    StockLevelQuerySerializer,
+    StockLevelRowSerializer,
+    StockLevelWriteSerializer,
     TargetQuerySerializer,
     TargetWriteSerializer,
     ThresholdSerializer,
@@ -144,6 +147,42 @@ class TargetView(TenantAPIView):
                              reason_comment=data["reason_comment"], site=site)
         row = next(r for r in self._payload(data["year"], site)["articles"] if r["id"] == str(article.id))
         return Response(row)
+
+
+class StockLevelView(TenantAPIView):
+    """Seuils de stock par article (minimum, securite, maximum) : lisibles par tous les roles, regles par l'Admin.
+    Site vide : seuils de l'entreprise. Un utilisateur rattache a un site ne voit et ne regle que le sien."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [DashboardPermission()]
+        return [IsAuthenticated(), IsTenantAdmin()]
+
+    def _rows(self, site):
+        return StockLevelRowSerializer(stock_selectors.level_rows(site.id if site else None), many=True).data
+
+    @extend_schema(parameters=[StockLevelQuerySerializer])
+    def get(self, request):
+        query = StockLevelQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        site = selectors.site_scope(request.user, query.validated_data.get("site"))
+        return Response({"site": selectors.site_ref(site), "sites": selectors.site_options(request.user),
+                         "site_locked": bool(request.user.site_id), "window_days": stock_selectors.COVER_WINDOW_DAYS,
+                         "articles": self._rows(site)})
+
+    @extend_schema(request=StockLevelWriteSerializer)
+    def put(self, request):
+        serializer = StockLevelWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        # Article d'une autre entreprise : cache par la RLS, donc introuvable.
+        article = Article.objects.filter(pk=data["article"]).first()
+        if article is None:
+            raise Http404
+        site = selectors.site_scope(request.user, data.get("site"))
+        services.set_stock_level(tenant_id=request.user.tenant_id, user=request.user, article=article, site=site,
+                                 minimum=data["minimum"], safety=data["safety"], maximum=data["maximum"])
+        return Response(next(r for r in self._rows(site) if r["id"] == str(article.id)))
 
 
 class GapPermission(IsAuthenticated):

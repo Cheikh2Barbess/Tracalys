@@ -8,7 +8,7 @@ from rest_framework.exceptions import ValidationError
 
 from audit.services import record_audit
 from dashboard.indicators import HIGHER, THRESHOLDS
-from dashboard.models import DashboardOption, DashboardThreshold, DataExport, ProductionTarget, SavedView
+from dashboard.models import DashboardOption, DashboardThreshold, DataExport, ProductionTarget, SavedView, StockLevel
 from dashboard import reasons
 from events.services import publish_event
 from lots import reasons as lot_reasons
@@ -243,3 +243,57 @@ def delete_view(*, tenant_id, user, view):
     record_audit(tenant_id=tenant_id, user=user, action="delete", entity=view, old_values=_view_values(view))
     publish_event(tenant_id=tenant_id, event_type="dashboard.view_deleted", payload={"view_id": str(view.id)})
     view.delete()
+
+
+# Seuils de stock --------------------------------------------------------------------------------------------------
+
+LEVEL_FIELDS = ("minimum", "safety", "maximum")
+LEVEL_LABELS = {"minimum": "Le minimum", "safety": "Le stock de sécurité", "maximum": "Le maximum"}
+LEVEL_TO = {"minimum": "au minimum", "safety": "au stock de sécurité", "maximum": "au maximum"}
+
+
+def _level_values(row):
+    return {"article_id": str(row.article_id), "site_id": str(row.site_id) if row.site_id else None,
+            **{f: str(getattr(row, f)) if getattr(row, f) is not None else None for f in LEVEL_FIELDS}}
+
+
+@transaction.atomic
+def set_stock_level(*, tenant_id, user, article, site=None, minimum=None, safety=None, maximum=None):
+    """Seuils de stock d'un article (unite de base), pour l'entreprise (site vide) ou un site. Minimum <= securite <=
+    maximum, aucun negatif. Tout vide : les seuils sont retires. Au journal d'audit, avec un evenement.
+    Retourne la ligne, ou None quand les seuils sont retires."""
+    values = {"minimum": minimum, "safety": safety, "maximum": maximum}
+    for field, value in values.items():
+        if value is not None and value < 0:
+            raise ValidationError({field: [f"{LEVEL_LABELS[field]} ne peut pas être négatif."]})
+    given = [(f, v) for f, v in values.items() if v is not None]
+    for (low_field, low), (high_field, high) in zip(given, given[1:]):
+        if low > high:
+            raise ValidationError({high_field: [
+                f"{LEVEL_LABELS[high_field]} doit être au moins égal {LEVEL_TO[low_field]}."]})
+    if site is not None and site.tenant_id != tenant_id:
+        raise ValidationError({"site": ["Site introuvable."]})
+    row = StockLevel.objects.select_for_update().filter(article=article, site=site).first()
+    if not given:
+        if row is None:
+            return None
+        record_audit(tenant_id=tenant_id, user=user, action="delete", entity=row, old_values=_level_values(row))
+        publish_event(tenant_id=tenant_id, event_type="dashboard.stock_level_removed",
+                      payload={"article_id": str(article.id), "site_id": str(site.id) if site else None})
+        row.delete()
+        return None
+    if row is None:
+        row = StockLevel.objects.create(tenant_id=tenant_id, article=article, site=site, **values)
+        record_audit(tenant_id=tenant_id, user=user, action="create", entity=row, new_values=_level_values(row))
+    else:
+        old = _level_values(row)
+        for field, value in values.items():
+            setattr(row, field, value)
+        row.save()
+        if old == _level_values(row):
+            return row
+        record_audit(tenant_id=tenant_id, user=user, action="update", entity=row, old_values=old,
+                     new_values=_level_values(row))
+    publish_event(tenant_id=tenant_id, event_type="dashboard.stock_level_set",
+                  payload={"article_id": str(article.id), "site_id": str(site.id) if site else None})
+    return row

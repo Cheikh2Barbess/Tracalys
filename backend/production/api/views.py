@@ -13,6 +13,7 @@ from catalog.models import Article, UnitConversion
 from core.sites import check_user_site, on_user_site, site_options
 from core.api import TenantAPIView
 from lots import reasons as lot_reasons
+from lots import selectors as lot_selectors
 from lots.models import Lot
 from production import reasons, selectors, services
 from production.api.serializers import (
@@ -179,7 +180,10 @@ class ProductionOptionsView(TenantAPIView):
         available = [lot for lot in selectors.production_options()
                      if not request.user.site_id or lot.site_id == request.user.site_id]
         lots = AvailableLotSerializer(available, many=True).data
+        # Premier perime, premier sorti : le lot a prendre d'abord, par article et par site.
+        first = lot_selectors.fefo_first_ids(available)
         for lot, row in zip(available, lots):
+            row["fefo_first"] = lot.id in first
             row["route_steps"] = (routes.get(lot.article_id) or {}).get("steps")
             row["route_id"] = (routes.get(lot.article_id) or {}).get("route_id")
         return Response({

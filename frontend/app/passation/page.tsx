@@ -105,6 +105,9 @@ export default function PassationPage() {
       {options && options.shifts.length === 0 && (
         <p className="notice">Aucun poste n&apos;est actif pour votre entreprise. {isAdmin ? "Activez-les avec « Régler les postes »." : "L'administrateur les active."}</p>
       )}
+      {/* Grand ecran : saisie a gauche, liste a droite. Sinon l'un sous l'autre. */}
+      <div className="work-split">
+      <div className="work-form">
       {canWrite && options && options.shifts.length > 0 && (
         <NewHandover
           key={formKey}
@@ -117,16 +120,20 @@ export default function PassationPage() {
           }}
         />
       )}
+      </div>
+      <div className="work-list">
       <section className="detail-block">
         <h2 style={{ marginTop: 0 }}>Dernières passations</h2>
         {!rows && <p>Chargement...</p>}
         {rows && rows.length === 0 && <p className="muted">Aucune passation pour le moment.</p>}
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
+        <div className="card-grid card-grid-wide">
           {rows?.map((h) => (
             <HandoverCard key={h.id} h={h} canAck={canWrite && !h.acknowledged && h.author !== me.username} onAck={() => acknowledge(h)} />
           ))}
         </div>
       </section>
+      </div>
+      </div>
     </main>
   );
 }

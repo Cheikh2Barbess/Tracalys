@@ -245,6 +245,9 @@ export default function Users() {
         <button onClick={() => { setNotice(""); setEditing("new"); }}>Ajouter un utilisateur</button>
       </p>
       {notice && <p>{notice}</p>}
+      {/* Grand ecran : saisie a gauche, liste a droite. Sinon l'un sous l'autre. */}
+      <div className="work-split split-xl">
+      <div className="work-form">
       {editing && (
         <UserForm
           key={editing}
@@ -263,6 +266,8 @@ export default function Users() {
           }}
         />
       )}
+      </div>
+      <div className="work-list">
       <table cellPadding={4} style={{ width: "100%", marginTop: 16 }}>
         <thead>
           <tr style={{ textAlign: "left" }}>
@@ -297,6 +302,8 @@ export default function Users() {
           ))}
         </tbody>
       </table>
+      </div>
+      </div>
     </main>
   );
 }

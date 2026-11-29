@@ -324,6 +324,9 @@ function Actions() {
       )}
       {error && <p role="alert">{error}</p>}
 
+      {/* Formulaire replie dans un bouton : les alertes et actions prennent toute la largeur. */}
+      <div>
+      <div className="work-form">
       {manager && options && (prefill ? (
         <CreateForm
           key={JSON.stringify(prefill)}
@@ -344,9 +347,11 @@ function Actions() {
         </p>
       ))}
 
+      </div>
+      <div className="work-list">
       <section className="detail-block">
         <h3 className="detail-answer">{alerts === null ? "Alertes" : alerts.length ? `${alerts.length} alerte(s), la plus grave d'abord` : "Aucune alerte en ce moment"}</h3>
-        <div style={{ display: "grid", gap: 10 }}>
+        <div className="card-grid">
           {(alerts || []).map((al, i) => (
             <div key={i} className="stop-card">
               <span style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
@@ -389,7 +394,7 @@ function Actions() {
       </div>
       {rows === null && <p>Chargement...</p>}
       {rows && rows.length === 0 && <p className="muted">Aucune action.</p>}
-      <div style={{ display: "grid", gap: 10 }}>
+      <div className="card-grid">
         {(rows || []).map((a) => {
           const s = statusOf(a);
           return (
@@ -411,6 +416,8 @@ function Actions() {
             </div>
           );
         })}
+      </div>
+      </div>
       </div>
     </main>
   );

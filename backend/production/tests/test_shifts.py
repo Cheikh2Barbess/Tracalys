@@ -112,9 +112,11 @@ def test_run_gets_the_shift_of_its_start(client_a, orchard, tenant_a, admin_a, s
     response = dry(client_a, orchard, lot, moment(YESTERDAY, 7), moment(YESTERDAY, 9), kg_in="100", kg_out="7")
     assert response.status_code == 201, response.json()
     assert response.json()["shift"] == "matin" and response.json()["shift_label"].startswith("Matin")
-    # Poste de nuit : passe minuit.
-    response = dry(client_a, orchard, lot, moment(YESTERDAY, 23), moment(timezone.localdate(), 1, 30), kg_in="100",
-                   kg_out="7")
+    # Poste de nuit : passe minuit. Nuit d'avant-hier a hier, pour que la fin ne tombe jamais dans le futur
+    # (un test lance juste apres minuit finissait a 1 h 30 aujourd'hui, donc plus tard que maintenant).
+    response = dry(client_a, orchard, lot, moment(YESTERDAY - datetime.timedelta(days=1), 23), moment(YESTERDAY, 1, 30),
+                   kg_in="100", kg_out="7")
+    assert response.status_code == 201, response.json()
     assert response.json()["shift"] == "nuit"
     # Choix explicite d'un poste actif, ou refus d'un poste inactif.
     response = dry(client_a, orchard, lot, moment(YESTERDAY, 13), moment(YESTERDAY, 15), kg_in="100", kg_out="7",

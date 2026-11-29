@@ -212,6 +212,7 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
         movement = lots.record_exit(
             tenant_id=tenant_id, user=user, lot_id=lot.id, movement_type=Movement.Type.CONSOMMATION, quantity=qty,
             occurred_at=started_at, late_reason_code=late_reason_code, late_comment=late_comment,
+            fefo_exclude={l.id for l, _ in locked},
         )
         ProductionInput.objects.create(tenant_id=tenant_id, run=run, lot=lot, quantity=qty, movement=movement)
         lots.link_lots(tenant_id=tenant_id, user=user, parent=lot, child=output_lot)

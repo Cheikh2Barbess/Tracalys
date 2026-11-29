@@ -159,6 +159,7 @@ class AvailableLotSerializer(serializers.Serializer):
     site = serializers.UUIDField(source="site_id", allow_null=True)
     site_name = serializers.CharField(source="site.name", default=None)
     balance = serializers.DecimalField(max_digits=18, decimal_places=3)
+    expiry_date = serializers.DateField(allow_null=True)
 
 
 class RunCancelSerializer(serializers.Serializer):

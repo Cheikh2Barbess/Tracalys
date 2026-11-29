@@ -208,6 +208,15 @@ COCONUT_HISTORY = [
 COCONUT_LATE_RECEPTION = 3  # fiche papier ressaisie le lendemain
 
 
+# Seuils de stock (unite de base) : article, minimum, securite, maximum (vide = pas de maximum). Choix de
+# demonstration, sans donnee du pilote derriere.
+STOCK_LEVELS = [
+    ("ananas", "500", "2000", "6000"),
+    ("ananas_carton", "200", "400", ""),
+    ("coco_carton", "200", "400", "2000"),
+    ("carton_vide", "200", "400", "800"),
+]
+
 def _at(day, hour=9, minute=0):
     return timezone.make_aware(datetime.datetime.combine(day, datetime.time(hour, minute)))
 
@@ -599,6 +608,16 @@ class Demo:
             dashboard.set_targets(tenant_id=self.t, user=self.admin, article=self.a[key], year=year,
                                   months=[None if m is None else Decimal(m) for m in months])
 
+    def _stock_levels(self):
+        """Seuils de stock de l'entreprise (valeurs de demonstration, a regler avec le pilote). Au jour de la demo :
+        ananas frais sous le stock de securite, ananas seche sous le minimum, cartons vides en surstock, coco dans
+        ses seuils. Les ecarts au FEFO viennent de la saison elle-meme (cartons de mangue plus anciens restes en
+        stock), rien n'est ajoute pour eux."""
+        for key, minimum, safety, maximum in STOCK_LEVELS:
+            dashboard.set_stock_level(tenant_id=self.t, user=self.admin, article=self.a[key],
+                                      minimum=Decimal(minimum), safety=Decimal(safety),
+                                      maximum=Decimal(maximum) if maximum else None)
+
     def _stops(self, today):
         """Arrets de la saison, declares au fil de l'eau, plus un arret en cours (cartons vides attendus)."""
         users = {"CDT": self.op, "EPL": self.op, "RAP": self.op}
@@ -936,6 +955,7 @@ class Demo:
             stop = self._stops(today)
             self._actions(today, stop, coconut["k2"])
             clock.set(clock.limit)
+            self._stock_levels()
         assert timezone.now is clock._real
         return [
             f"Rappel depuis un carton (séchoir 2, écart de rendement) : cherche {mango['c2'].code}",

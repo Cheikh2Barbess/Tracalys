@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.db import connection
 from django.db.models import (
-    BooleanField, Case, Count, DecimalField, Exists, IntegerField, OuterRef, Prefetch, Q, Subquery, Sum, Value, When,
+    F, BooleanField, Case, Count, DecimalField, Exists, IntegerField, OuterRef, Prefetch, Q, Subquery, Sum, Value, When,
 )
 from django.db.models.functions import Coalesce
 from django.http import Http404
@@ -306,3 +306,45 @@ def recall_report(*, origins):
         "shipments": shipments,
         "quality": last_quality_checks(ids),
     }
+
+
+# FEFO (premier perime, premier sorti) ---------------------------------------------------------------------------------
+
+def fefo_candidates(*, article_id, site_id, today=None):
+    """Lots utilisables d'un article a un site, du plus tot perime au plus tard : disponibles, avec du stock, date
+    non depassee. Les lots sans date viennent en dernier."""
+    from django.utils import timezone
+
+    today = today or timezone.localdate()
+    qs = lots(article_id=article_id, status=Lot.Status.DISPONIBLE).filter(balance__gt=0).filter(
+        Q(expiry_date__isnull=True) | Q(expiry_date__gte=today))
+    qs = qs.filter(site_id=site_id) if site_id else qs.filter(site__isnull=True)
+    return qs.order_by(F("expiry_date").asc(nulls_last=True), "created_at")
+
+
+def fefo_older_lot(lot, *, exclude=(), shipping=False):
+    """Lot du meme article, au meme site, qui expire plus tot que `lot` et reste utilisable (None sinon). Les lots
+    de `exclude` (pris dans la meme operation) ne comptent pas. Pour une expedition, un lot plus ancien qui n'a pas
+    le feu vert qualite ne pouvait pas partir : il ne compte pas."""
+    if lot.expiry_date is None:
+        return None
+    older = (fefo_candidates(article_id=lot.article_id, site_id=lot.site_id)
+             .filter(expiry_date__lt=lot.expiry_date).exclude(pk=lot.pk).exclude(pk__in=list(exclude)))
+    for candidate in older:
+        if not shipping or quality_clearance(candidate)[0]:
+            return candidate
+    return None
+
+
+def fefo_first_ids(lot_list):
+    """Parmi des lots, ceux qu'il faut prendre en premier : le plus tot perime de chaque article et site (a egalite
+    de date, tous)."""
+    first = {}
+    for lot in lot_list:
+        if lot.expiry_date is None:
+            continue
+        key = (lot.article_id, lot.site_id)
+        if key not in first or lot.expiry_date < first[key]:
+            first[key] = lot.expiry_date
+    return {lot.id for lot in lot_list if lot.expiry_date is not None
+            and lot.expiry_date == first[(lot.article_id, lot.site_id)]}

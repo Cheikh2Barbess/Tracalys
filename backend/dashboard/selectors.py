@@ -20,7 +20,7 @@ from django.utils import timezone
 from actions import selectors as action_selectors
 from catalog.models import Article, OrganicStatus, Parcel
 from core.sites import site_options  # noqa: F401 (reprise par les vues et le rapport)
-from dashboard import fictive_selectors, product_selectors, reliability_selectors, shift_selectors
+from dashboard import fictive_selectors, product_selectors, reliability_selectors, shift_selectors, stock_selectors
 from dashboard.filters import FILTERABLE, TITLES, Filters
 from dashboard.filters import options as filter_options
 from dashboard.indicators import BAD, INFO, OK, STATUS_LABELS, THRESHOLDS, WARN, defaults, status_for, worst
@@ -44,20 +44,20 @@ RECEPTION = "reception"  # libelle de « l'etape » d'origine d'un lot recu
 # controles, l'operateur ce qu'il a a faire. Chaque tuile ne lit que des donnees ouvertes a ce role.
 ROLE_TILES = {
     User.Role.ADMIN: ["sites", "alerts", "actions", "targets", "products", "produced", "received", "shipped", "yields", "qc",
-                      "line_stops", "mttr", "bottleneck", "coverage", "stock", "blocked", "approvals", "expiry",
-                      "suppliers", "organic", "reception_conformity", "data_quality", "shifts", "handover",
+                      "line_stops", "mttr", "bottleneck", "coverage", "stock_levels", "fefo", "stock", "blocked",
+                      "approvals", "expiry", "suppliers", "organic", "reception_conformity", "data_quality", "shifts", "handover",
                       # Groupe C, chiffres fictifs (affiches seulement si l'Admin les active) :
                       "fx_oee", "fx_micro_stops", "fx_process", "fx_energy", "fx_orders", "fx_otif", "fx_maintenance", "fx_costs", "fx_forecast"],
     User.Role.LECTURE: ["sites", "alerts", "actions", "targets", "products", "produced", "received", "shipped", "yields", "qc",
-                        "line_stops", "mttr", "bottleneck", "coverage", "stock", "blocked", "expiry", "suppliers",
-                        "organic", "reception_conformity", "shifts", "fx_oee", "fx_micro_stops", "fx_process", "fx_energy", "fx_orders", "fx_otif", "fx_maintenance", "fx_costs", "fx_forecast"],
+                        "line_stops", "mttr", "bottleneck", "coverage", "stock_levels", "fefo", "stock", "blocked",
+                        "expiry", "suppliers", "organic", "reception_conformity", "shifts", "fx_oee", "fx_micro_stops", "fx_process", "fx_energy", "fx_orders", "fx_otif", "fx_maintenance", "fx_costs", "fx_forecast"],
     User.Role.PRODUCTION: ["sites", "handover", "alerts", "actions", "targets", "products", "line_stops", "mttr", "runs",
                            "bottleneck",
-                           "coverage", "wip", "yields", "produced", "received", "shipped", "blocked", "approvals",
+                           "coverage", "stock_levels", "fefo", "wip", "yields", "produced", "received", "shipped", "blocked", "approvals",
                            "expiry", "late_entries", "data_quality", "shifts", "fx_oee", "fx_micro_stops",
                            "fx_process", "fx_energy", "fx_orders", "fx_maintenance", "fx_forecast"],
     User.Role.QUALITE: ["alerts", "actions", "products", "qc", "moisture", "ready_without_qc", "blocked", "approvals",
-                        "suppliers", "reception_conformity", "organic", "expiry", "yields", "late_entries",
+                        "suppliers", "reception_conformity", "organic", "expiry", "fefo", "yields", "late_entries",
                         "line_stops", "data_quality", "fx_process"],
     User.Role.OPERATEUR: ["handover", "actions", "alerts", "wip", "my_entries", "line_stops", "received", "approvals",
                           "blocked"],
@@ -1059,6 +1059,7 @@ def tile_sites(ctx):
 TILES = {
     "sites": tile_sites, "shifts": shift_selectors.tile_shifts, "handover": shift_selectors.tile_handover,
     "alerts": tile_alerts, "actions": tile_actions, "coverage": reliability_selectors.tile_coverage,
+    "stock_levels": stock_selectors.tile_stock_levels, "fefo": stock_selectors.tile_fefo,
     "mttr": reliability_selectors.tile_mttr, "suppliers": reliability_selectors.tile_suppliers,
     "data_quality": reliability_selectors.tile_data_quality,
     "targets": product_selectors.tile_targets, "products": product_selectors.tile_products,

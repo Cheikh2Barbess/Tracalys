@@ -75,11 +75,15 @@ class ShipmentOptionsView(TenantAPIView):
         ]
         checks = lot_selectors.last_quality_checks([lot.id for lot in lots])
         rows = AvailableLotSerializer(lots, many=True).data
+        # Premier perime, premier sorti, parmi les lots qui ont le feu vert qualite.
+        cleared = {lot.id: lot_selectors.quality_clearance(lot) for lot in lots}
+        first = lot_selectors.fefo_first_ids([lot for lot in lots if cleared[lot.id][0]])
         for row, lot in zip(rows, lots):
+            row["fefo_first"] = lot.id in first
             check = checks.get(lot.id)
             row["quality_result"] = check.result if check else None
             # Un lot jamais controle (ni lui, ni les cartons d'une palette) est refuse a l'expedition.
-            row["quality_ok"], row["quality_reason"] = lot_selectors.quality_clearance(lot)
+            row["quality_ok"], row["quality_reason"] = cleared[lot.id]
             row["conversions"] = [{"unit_name": c.unit_name, "factor": c.factor} for c in lot.article.conversions.all()]
         customers = Partner.objects.filter(is_customer=True, is_active=True).order_by("name")
         return Response({

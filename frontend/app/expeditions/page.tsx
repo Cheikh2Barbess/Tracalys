@@ -3,7 +3,7 @@
 // Expedition : un depart vers un client (souvent un conteneur). On choisit les palettes ou cartons,
 // la quantite (en cartons ou en kg), le conteneur, le plomb et le certificat d'inspection (COI TRACES).
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { LateEntry, ORGANIC, Option, OrganicBadge, errorText, day, lateFields, withUnit } from "@/components/Codes";
+import { FefoBadge, LateEntry, ORGANIC, Option, OrganicBadge, errorText, day, fefoWarning, lateFields, withUnit } from "@/components/Codes";
 import { api } from "@/lib/api";
 import { StatusBadge, shipmentDocs } from "@/components/Status";
 
@@ -11,6 +11,7 @@ type Conversion = { unit_name: string; factor: string };
 type Lot = {
   id: string;
   code: string;
+  article_code: string;
   article_name: string;
   base_unit: string;
   organic_status: string;
@@ -21,6 +22,8 @@ type Lot = {
   quality_ok: boolean;
   quality_reason: string;
   conversions: Conversion[];
+  expiry_date: string | null;
+  fefo_first: boolean;
 };
 type Options = { customers: { id: string; name: string; city: string }[]; sites: { id: string; name: string }[]; lots: Lot[]; late_reasons: Option[] };
 type Shipment = {
@@ -57,6 +60,10 @@ export default function Expeditions() {
   const lotById = Object.fromEntries((options?.lots || []).map((l) => [l.id, l]));
   const pickedLots = picked.map(([id]) => lotById[id]).filter(Boolean);
   const unchecked = pickedLots.filter((l) => !l.quality_ok);
+  // Lots charges alors qu'un lot plus ancien du meme article (non charge) expire plus tot.
+  const fefoNotes = pickedLots
+    .map((l) => fefoWarning(l, options ? options.lots.filter((x) => x.quality_ok && !pickedLots.includes(x)) : [], (a, b) => a.article_code === b.article_code))
+    .filter(Boolean) as string[];
   const bio = pickedLots.some((l) => l.organic_status === "bio" || l.organic_status === "conversion");
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -154,7 +161,9 @@ export default function Expeditions() {
                         <small>
                           {l.article_name}
                           {l.site_name ? ` · ${l.site_name}` : ""}
-                        </small>
+                          {l.expiry_date ? ` · date ${day(l.expiry_date)}` : ""}
+                        </small>{" "}
+                        <FefoBadge lot={l} />
                       </td>
                       <td>
                         <OrganicBadge status={l.organic_status} />
@@ -195,6 +204,11 @@ export default function Expeditions() {
               <a href="/qualite">contrôle qualité</a>.
             </p>
           )}
+          {fefoNotes.map((note) => (
+            <p key={note} className="notice fefo-note" role="status">
+              {note}
+            </p>
+          ))}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
             <label>
               N° de conteneur <input name="container_number" placeholder="CSQU3054383" maxLength={20} style={{ width: 130 }} />

@@ -65,6 +65,10 @@ THRESHOLDS = {
         "green": "2", "red": "6",
         "help": "Heures d'arrêt non planifié (panne, coupure, manque), tous équipements confondus, par semaine en moyenne sur la période.",
     },
+    "fefo_respect_pct": {
+        "label": "Sorties dans l'ordre FEFO", "unit": "%", "direction": HIGHER, "green": "98", "red": "90",
+        "help": "Part des consommations et expéditions de lots datés qui ont pris le lot qui expirait le plus tôt.",
+    },
     "coverage_days": {
         "label": "Couverture matière", "unit": "jours", "direction": HIGHER, "green": "7", "red": "3",
         "help": "Jours de stock d'une matière ou d'un emballage au rythme de consommation des 14 derniers jours.",

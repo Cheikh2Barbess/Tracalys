@@ -16,7 +16,8 @@ from production.models import Equipment, ProductRoute, RouteArticle
 _RUNS_AND_STOPS = {"produced", "yields", "runs", "line_stops", "mttr"}
 FILTERABLE = {
     "product": {"received", "produced", "shipped", "yields", "qc", "moisture", "blocked", "stock", "expiry", "runs",
-                "bottleneck", "wip", "organic", "reception_conformity", "ready_without_qc", "products", "targets"},
+                "bottleneck", "wip", "organic", "reception_conformity", "ready_without_qc", "products", "targets", "stock_levels",
+                "fefo"},
     "equipment": _RUNS_AND_STOPS,
     "shift": _RUNS_AND_STOPS,
 }
@@ -32,7 +33,8 @@ TITLES = {
     "organic": "Part bio reçue", "reception_conformity": "Réceptions conformes", "data_quality": "Qualité des données",
     "shifts": "Postes", "handover": "Passation de poste", "wip": "Stock en attente entre étapes",
     "my_entries": "Mes saisies", "late_entries": "Saisies tardives", "runs": "Déclarations d'étape",
-    "ready_without_qc": "À contrôler avant expédition",
+    "ready_without_qc": "À contrôler avant expédition", "stock_levels": "Niveaux de stock",
+    "fefo": "Respect du FEFO",
     "fx_oee": "TRS des séchoirs", "fx_micro_stops": "Micro-arrêts", "fx_process": "Température des séchoirs",
     "fx_energy": "Énergie et eau", "fx_orders": "Ordres de fabrication",
     "fx_otif": "Livraisons à l'heure et complètes", "fx_maintenance": "Maintenance préventive",

@@ -240,3 +240,21 @@ class LotTransfer(TenantModel):
         verbose_name = "transfert entre sites"
         constraints = [models.CheckConstraint(condition=Q(quantity__gt=0), name="transfer_quantity_positive")]
         indexes = [models.Index(fields=["tenant", "occurred_at"])]
+
+
+class FefoDeviation(TenantModel):
+    """Sortie qui n'a pas respecte le FEFO (premier perime, premier sorti). INSERTION SEULE.
+
+    Ecrite au moment de la consommation ou de l'expedition : un autre lot du meme article, au meme site,
+    disponible, non perime et avec du stock, expirait plus tot. La saisie n'est pas bloquee (le lot plus ancien
+    peut etre inaccessible ou reserve a un client) : l'ecart est trace et compte au tableau de bord.
+    """
+
+    movement = models.OneToOneField(Movement, on_delete=models.PROTECT, related_name="fefo_deviation")
+    lot = models.ForeignKey(Lot, on_delete=models.PROTECT, related_name="+")
+    older_lot = models.ForeignKey(Lot, on_delete=models.PROTECT, related_name="+",
+                                  help_text="Lot du meme article qui expirait le plus tot, au moment de la sortie.")
+    days_earlier = models.PositiveIntegerField("jours d'avance du lot plus ancien")
+
+    class Meta:
+        verbose_name = "écart au FEFO"

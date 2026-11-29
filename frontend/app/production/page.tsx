@@ -7,14 +7,17 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   CodePicker,
+  FefoBadge,
   LateEntry,
   LateFlag,
   ORGANIC,
   Option,
   OrganicBadge,
   errorText,
+  fefoWarning,
   fmt,
   lateFields,
+  day,
   when,
   withUnit,
 } from "@/components/Codes";
@@ -36,6 +39,8 @@ type Lot = {
   balance: string;
   route_steps: string[] | null;
   route_id: string | null;
+  expiry_date: string | null;
+  fefo_first: boolean;
 };
 type Conversion = { unit_name: string; factor: string };
 type OutArticle = {
@@ -279,6 +284,8 @@ function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run)
                         {l.organic_status ? ` · ${ORGANIC[l.organic_status]}` : ""}
                         {l.parcel_code ? ` · ${l.parcel_code}` : ""}
                         {options.sites.length > 1 && l.site_name ? ` · ${l.site_name}` : ""}
+                        {l.expiry_date ? ` · date ${day(l.expiry_date)}` : ""}
+                        {l.fefo_first ? " · FEFO : en premier" : ""}
                       </option>
                     ))}
                   </select>
@@ -297,8 +304,17 @@ function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run)
                         Tout le lot
                       </button>
                       <OrganicBadge status={lot.organic_status} />
+                      <FefoBadge lot={lot} />
                     </>
                   )}
+                  {(() => {
+                    const warning = fefoWarning(lot, options.lots.filter((x) => !rows.some((y) => y.lot === x.id)), (a, b) => a.article_code === b.article_code);
+                    return warning ? (
+                      <p className="notice fefo-note" role="status" style={{ flexBasis: "100%", margin: 0 }}>
+                        {warning}
+                      </p>
+                    ) : null;
+                  })()}
                   {rows.length > 1 && (
                     <button type="button" onClick={() => setRows((old) => old.filter((_, j) => j !== i))} aria-label="Retirer ce lot">
                       ✕

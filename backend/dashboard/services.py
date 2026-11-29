@@ -8,7 +8,7 @@ from rest_framework.exceptions import ValidationError
 
 from audit.services import record_audit
 from dashboard.indicators import HIGHER, THRESHOLDS
-from dashboard.models import DashboardOption, DashboardThreshold, DataExport, ProductionTarget
+from dashboard.models import DashboardOption, DashboardThreshold, DataExport, ProductionTarget, SavedView
 from dashboard import reasons
 from events.services import publish_event
 from lots import reasons as lot_reasons
@@ -171,3 +171,75 @@ def set_option(*, tenant_id, user, code, enabled):
     publish_event(tenant_id=tenant_id, event_type="dashboard.option_changed",
                   payload={"code": code, "enabled": enabled})
     return row
+
+
+# Vues enregistrees ------------------------------------------------------------------------------------------------
+
+MAX_VIEWS = 20
+PERIOD_LABELS = {7: "7 derniers jours", 30: "30 derniers jours", 90: "3 derniers mois", 365: "12 derniers mois"}
+
+
+def view_label(*, days, site=None, filters):
+    """Nom d'une vue, construit a partir de ses filtres (pas de texte libre)."""
+    parts = []
+    if site is not None:
+        parts.append(site.name)
+    if filters.product is not None:
+        parts.append(filters.product.name)
+    if filters.equipment is not None:
+        parts.append(f"{filters.equipment.code} {filters.equipment.name}")
+    if filters.shift:
+        parts.append(filters.as_dict()["shift"]["label"])
+    if not parts:
+        parts.append("Toute l'entreprise")
+    parts.append(PERIOD_LABELS.get(days, f"{days} jours"))
+    return ", ".join(parts)
+
+
+def _view_values(view):
+    return {"label": view.label, "is_default": view.is_default}
+
+
+@transaction.atomic
+def create_view(*, tenant_id, user, days, site, filters):
+    mine = SavedView.objects.filter(user=user)
+    if mine.count() >= MAX_VIEWS:
+        raise ValidationError({"non_field_errors": [f"{MAX_VIEWS} vues au plus : supprimez-en une."]})
+    shift = filters.shift or ""
+    if mine.filter(days=days, site=site, product=filters.product, equipment=filters.equipment,
+                   shift_code=shift).exists():
+        raise ValidationError({"non_field_errors": ["Cette vue est déjà enregistrée."]})
+    view = SavedView.objects.create(
+        tenant_id=tenant_id, user=user, days=days, site=site, product=filters.product, equipment=filters.equipment,
+        shift_code=shift, label=view_label(days=days, site=site, filters=filters),
+    )
+    record_audit(tenant_id=tenant_id, user=user, action="create", entity=view, new_values=_view_values(view))
+    publish_event(tenant_id=tenant_id, event_type="dashboard.view_saved", payload={"view_id": str(view.id)})
+    return view
+
+
+@transaction.atomic
+def set_default_view(*, tenant_id, user, view, is_default):
+    """Marque la vue par defaut (et retire la marque de l'ancienne), ou retire la marque."""
+    if view.is_default == is_default:
+        return view
+    if is_default:
+        for old in SavedView.objects.filter(user=user, is_default=True).exclude(pk=view.pk):
+            old.is_default = False
+            old.save(update_fields=["is_default", "updated_at"])
+            record_audit(tenant_id=tenant_id, user=user, action="update", entity=old,
+                         old_values={"is_default": True}, new_values={"is_default": False})
+    view.is_default = is_default
+    view.save(update_fields=["is_default", "updated_at"])
+    record_audit(tenant_id=tenant_id, user=user, action="update", entity=view,
+                 old_values={"is_default": not is_default}, new_values={"is_default": is_default})
+    publish_event(tenant_id=tenant_id, event_type="dashboard.view_default_changed",
+                  payload={"view_id": str(view.id), "is_default": is_default})
+    return view
+
+
+@transaction.atomic
+def delete_view(*, tenant_id, user, view):
+    record_audit(tenant_id=tenant_id, user=user, action="delete", entity=view, old_values=_view_values(view))
+    publish_event(tenant_id=tenant_id, event_type="dashboard.view_deleted", payload={"view_id": str(view.id)})
+    view.delete()

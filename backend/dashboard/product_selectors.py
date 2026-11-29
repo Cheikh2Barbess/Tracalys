@@ -409,6 +409,8 @@ def tile_products(ctx):
     metric_codes = ROLE_METRICS.get(ctx.user.role, ROLE_METRICS[User.Role.ADMIN])
     metrics = [getattr(data, code)() for code in metric_codes]
     products = sorted({p for m in metrics for p in m.by_product})
+    if ctx.product is not None:  # filtre produit du tableau de bord
+        products = [p for p in products if p == ctx.product.name]
     title = ROLE_TITLES.get(ctx.user.role, "Suivi par produit")
     source = ("Comparaisons tirées des saisies : " + " ".join(m.source for m in metrics)
               + " Une campagne = mois consécutifs avec du séchage.")
@@ -467,13 +469,15 @@ class Targets:
     la cible d'un mois etant la somme des cibles saisies (sans site et par site).
     """
 
-    def __init__(self, today, site_id=None):
+    def __init__(self, today, site_id=None, article_ids=None):
         self.today = today
         self.monthly = defaultdict(dict)  # article -> {premier jour du mois: cible}
         self.articles = {}
         targets = ProductionTarget.objects.select_related("article")
         if site_id:
             targets = targets.filter(site_id=site_id)
+        if article_ids is not None:  # filtre produit du tableau de bord
+            targets = targets.filter(article_id__in=article_ids)
         for t in targets:
             self.monthly[t.article_id][t.month] = self.monthly[t.article_id].get(t.month, Decimal("0")) + t.quantity
             self.articles[t.article_id] = t.article
@@ -510,7 +514,7 @@ def tile_targets(ctx):
     source = ("Cibles mensuelles saisies par l'Admin (Tableau de bord, Cibles) comparées aux déclarations d'étape "
               "qui produisent l'article, hors annulations. Cible à date = cible du mois répartie sur ses jours.")
     threshold = ctx.threshold("target_attainment_pct")
-    data = Targets(ctx.today, site_id=ctx.site_id)
+    data = Targets(ctx.today, site_id=ctx.site_id, article_ids=ctx.product_articles)
     if not data.articles:
         tile = ctx.tile("targets", "Réel contre cible", unit="%", empty=True, source=source, threshold=threshold,
                         scope="now")
@@ -632,9 +636,7 @@ def stop_timeline(ctx, stops):
 def tile_line_stops(ctx):
     source = "Arrêts de ligne déclarés (écran Arrêts de ligne), hors arrêts annulés. Durée bornée à la période."
     threshold = ctx.threshold("unplanned_stop_hours_week")
-    stops = [production_selectors.decorate_stop(s, now=ctx.now, start=ctx.start, end=ctx.now)
-             for s in production_selectors.line_stops(start=ctx.start, end=ctx.now, include_cancelled=False,
-                                                      site_id=ctx.site_id)]
+    stops = [production_selectors.decorate_stop(s, now=ctx.now, start=ctx.start, end=ctx.now) for s in ctx.stops()]
     ongoing = [s for s in stops if s.ongoing and s.started_at <= ctx.now]
     unplanned = sum((s.duration_hours for s in stops if not s.planned), Decimal("0"))
     planned = sum((s.duration_hours for s in stops if s.planned), Decimal("0"))

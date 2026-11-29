@@ -160,9 +160,7 @@ def tile_mttr(ctx):
               "d'une panne. MTBF : heures de marche déclarées divisées par le nombre de pannes.")
     threshold = ctx.threshold("mttr_hours")
     breakdowns = [production_selectors.decorate_stop(s, now=ctx.now)
-                  for s in production_selectors.line_stops(start=ctx.start, end=ctx.now, include_cancelled=False,
-                                                           site_id=ctx.site_id)
-                  .filter(ended_at__isnull=False, ended_at__gte=ctx.start,
+                  for s in ctx.stops().filter(ended_at__isnull=False, ended_at__gte=ctx.start,
                           cause_code__in=production_reasons.BREAKDOWNS)]
     if not breakdowns:
         return ctx.tile("mttr", "Pannes : temps de réparation", unit="h", status=OK, threshold=threshold,

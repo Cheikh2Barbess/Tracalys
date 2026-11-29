@@ -11,6 +11,7 @@ import { useSession } from "@/components/AppShell";
 import { Detail, DetailView, round, Sparkline } from "@/components/Charts";
 import { errorText } from "@/components/Codes";
 import { Icon, IconName } from "@/components/Icon";
+import { DashboardFilters, FilterOptions, FilterValues, NO_FILTERS, SavedView, filterParams, viewToState } from "@/components/DashboardFilters";
 import { FictiveBadge, Status, StatusBadge, STATUS_META } from "@/components/Status";
 import { SiteFilter, SiteRef, initialSite, storeSite, withSite } from "@/components/SiteFilter";
 import { api, ApiError, download } from "@/lib/api";
@@ -51,6 +52,13 @@ type Dashboard = {
   site: SiteRef | null;
   sites: SiteRef[];
   site_locked: boolean;
+  filters: {
+    product: { id: string; name: string } | null;
+    equipment: { id: string; code: string; name: string } | null;
+    shift: { code: string; label: string } | null;
+  };
+  filter_options: FilterOptions;
+  hidden_tiles: { code: string; title: string }[];
 };
 
 const PERIOD_LABELS: Record<number, string> = { 7: "7 derniers jours", 30: "30 derniers jours", 90: "3 derniers mois", 365: "12 derniers mois" };
@@ -205,7 +213,21 @@ function TileCard({ tile, days, onOpen }: { tile: Tile; days: number; onOpen: ()
   );
 }
 
-function FullScreen({ tile, days, site, onClose, canExport }: { tile: Tile; days: number; site: string; onClose: () => void; canExport: boolean }) {
+function FullScreen({
+  tile,
+  days,
+  site,
+  filters,
+  onClose,
+  canExport,
+}: {
+  tile: Tile;
+  days: number;
+  site: string;
+  filters: FilterValues;
+  onClose: () => void;
+  canExport: boolean;
+}) {
   const [exportError, setExportError] = useState<string | null>(null);
   const hasTable = !tile.fictive && tile.detail.some((d) => d.kind === "table" || d.kind === "tabs");
   const close = useRef<HTMLButtonElement>(null);
@@ -272,7 +294,7 @@ function FullScreen({ tile, days, site, onClose, canExport }: { tile: Tile; days
                 <button
                   type="button"
                   onClick={() =>
-                    download("dashboard/export/", { kind: "tile", tile: tile.code, days, site: site || null }, `tracalys-${tile.code}.csv`)
+                    download("dashboard/export/", { kind: "tile", tile: tile.code, days, site: site || null, ...filterParams(filters) }, `tracalys-${tile.code}.csv`)
                       .then(() => setExportError(null))
                       .catch((e) => setExportError(errorText(e)))
                   }
@@ -309,6 +331,8 @@ function DashboardScreen() {
   const [data, setData] = useState<Dashboard | null>(null);
   const [days, setDays] = useState<number | null>(null);
   const [site, setSite] = useState<string | null>(null);
+  const [filters, setFilters] = useState<FilterValues | null>(null);
+  const [views, setViews] = useState<SavedView[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -319,23 +343,68 @@ function DashboardScreen() {
     setOpen(null);
   }, [urlSite]);
 
+  // Filtres de l'adresse (lien partage). Sans aucun choix dans l'adresse : la vue par defaut de l'utilisateur.
+  useEffect(() => {
+    if (!me) return;
+    const url = new URLSearchParams(window.location.search);
+    const fromUrl = { product: url.get("product") || "", equipment: url.get("equipment") || "", shift: url.get("shift") || "" };
+    const urlDays = Number(url.get("days")) || null;
+    api<SavedView[]>("dashboard/views/")
+      .then((list) => {
+        setViews(list);
+        const preset = list.find((v) => v.is_default);
+        const chosen = ["site", "days", "product", "equipment", "shift"].some((k) => url.has(k));
+        if (!chosen && preset) {
+          const v = viewToState(preset);
+          if (!me.site) {
+            storeSite(v.site);
+            setSite(v.site);
+          }
+          setDays(v.days);
+          setFilters({ product: v.product, equipment: v.equipment, shift: v.shift });
+          return;
+        }
+        setDays(urlDays);
+        setFilters(fromUrl);
+      })
+      .catch(() => {
+        setDays(urlDays);
+        setFilters(fromUrl);
+      });
+  }, [me]);
+
+  // L'adresse suit les choix : copier le lien suffit pour partager la vue.
+  useEffect(() => {
+    if (filters === null || site === null || !data) return;
+    const q = new URLSearchParams({ ...(site ? { site } : {}), days: String(data.days), ...filterParams(filters) });
+    const next = `/dashboard?${q.toString()}`;
+    if (window.location.pathname + window.location.search !== next) window.history.replaceState(null, "", next);
+  }, [filters, site, data]);
+
   const load = useCallback(() => {
-    if (site === null) return;
-    api<Dashboard>(withSite(`dashboard/${days ? `?days=${days}` : ""}`, site))
+    if (site === null || filters === null) return;
+    const q = new URLSearchParams({ ...(days ? { days: String(days) } : {}), ...filterParams(filters) }).toString();
+    api<Dashboard>(withSite(`dashboard/${q ? `?${q}` : ""}`, site))
       .then((d) => {
         setData(d);
         setError(null);
       })
       .catch((e) => {
-        // Site oublie (supprime, ou plus le droit) : on revient a toute l'entreprise.
-        if (e instanceof ApiError && e.status === 404 && site) {
+        // Site, produit ou equipement oublie (supprime, ou plus le droit) : on retire le filtre.
+        if (e instanceof ApiError && e.status === 404 && (site || filters.product || filters.equipment)) {
           storeSite("");
           setSite("");
+          setFilters(NO_FILTERS);
+          return;
+        }
+        // Poste desactive depuis l'enregistrement de la vue : on retire ce filtre.
+        if (e instanceof ApiError && e.status === 400 && filters.shift) {
+          setFilters({ ...filters, shift: "" });
           return;
         }
         setError(errorText(e));
       });
-  }, [days, site]);
+  }, [days, site, filters]);
   useEffect(() => {
     if (me) load();
   }, [me, load]);
@@ -395,7 +464,37 @@ function DashboardScreen() {
           )}
         </div>
       </div>
+      {data && filters && (
+        <DashboardFilters
+          options={data.filter_options}
+          values={filters}
+          onChange={setFilters}
+          views={views}
+          current={{ ...filters, days: data.days, site: data.site?.id || "" }}
+          siteLocked={data.site_locked}
+          onViews={setViews}
+          onApply={(v) => {
+            const s = viewToState(v);
+            if (!data.site_locked) {
+              storeSite(s.site);
+              setSite(s.site);
+            }
+            setDays(s.days);
+            setFilters({ product: s.product, equipment: s.equipment, shift: s.shift });
+          }}
+        />
+      )}
       {error && <p role="alert">{error}</p>}
+      {data && data.hidden_tiles.length > 0 && (
+        <details className="notice notice-neutral dash-hidden">
+          <summary>
+            {data.hidden_tiles.length} indicateur{data.hidden_tiles.length > 1 ? "s masqués : ils ne se filtrent" : " masqué : il ne se filtre"} pas par{" "}
+            {[data.filters.product && "produit", data.filters.equipment && "équipement", data.filters.shift && "poste"].filter(Boolean).join(" ni par ")}{" "}
+            (voir la liste)
+          </summary>
+          <p style={{ margin: "8px 0 0" }}>{data.hidden_tiles.map((t) => t.title).join(", ")}.</p>
+        </details>
+      )}
       {data && (
         <div className="dash-summary">
           {(["bad", "warn", "ok", "info"] as Status[])
@@ -418,7 +517,7 @@ function DashboardScreen() {
           <TileCard key={t.code} tile={t} days={data.days} onOpen={() => setOpen(t.code)} />
         ))}
       </div>
-      {tile && data && <FullScreen tile={tile} days={data.days} site={data.site?.id || ""} onClose={onClose} canExport={me.role !== "operateur"} />}
+      {tile && data && <FullScreen tile={tile} days={data.days} site={data.site?.id || ""} filters={filters || NO_FILTERS} onClose={onClose} canExport={me.role !== "operateur"} />}
     </main>
   );
 }

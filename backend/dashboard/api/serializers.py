@@ -3,7 +3,13 @@ from rest_framework import serializers
 from dashboard.selectors import PERIODS
 
 
-class DashboardQuerySerializer(serializers.Serializer):
+class FilterFieldsMixin(serializers.Serializer):
+    product = serializers.UUIDField(required=False, allow_null=True, help_text="Produit (parcours)")
+    equipment = serializers.UUIDField(required=False, allow_null=True, help_text="Équipement")
+    shift = serializers.CharField(required=False, allow_blank=True, allow_null=True, help_text="Poste (code)")
+
+
+class DashboardQuerySerializer(FilterFieldsMixin):
     days = serializers.ChoiceField(choices=PERIODS, required=False)
     site = serializers.UUIDField(required=False, allow_null=True,
                                  help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
@@ -57,7 +63,7 @@ class ReportQuerySerializer(serializers.Serializer):
                                  help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
 
 
-class ExportSerializer(serializers.Serializer):
+class ExportSerializer(FilterFieldsMixin):
     kind = serializers.ChoiceField(choices=["report", "tile"])
     month = serializers.CharField(required=False, allow_blank=True)
     tile = serializers.CharField(required=False)
@@ -68,3 +74,19 @@ class ExportSerializer(serializers.Serializer):
 
 class OptionsSerializer(serializers.Serializer):
     fictive = serializers.BooleanField(help_text="Montrer les indicateurs du groupe C avec des chiffres fictifs")
+
+
+class SavedViewWriteSerializer(FilterFieldsMixin):
+    days = serializers.ChoiceField(choices=PERIODS)
+    site = serializers.UUIDField(required=False, allow_null=True)
+
+
+class SavedViewSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    label = serializers.CharField()
+    days = serializers.IntegerField()
+    site = serializers.UUIDField(source="site_id", allow_null=True)
+    product = serializers.UUIDField(source="product_id", allow_null=True)
+    equipment = serializers.UUIDField(source="equipment_id", allow_null=True)
+    shift = serializers.CharField(source="shift_code")
+    is_default = serializers.BooleanField()

@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 from catalog.models import Article
 from dashboard import reasons as target_reasons
+from dashboard import filters as dashboard_filters
 from dashboard import gap_selectors, product_selectors, report_selectors, selectors, services
 from dashboard.api.serializers import (
     DashboardQuerySerializer,
@@ -15,6 +16,8 @@ from dashboard.api.serializers import (
     GapQuerySerializer,
     OptionsSerializer,
     ReportQuerySerializer,
+    SavedViewSerializer,
+    SavedViewWriteSerializer,
     TargetQuerySerializer,
     TargetWriteSerializer,
     ThresholdSerializer,
@@ -32,6 +35,11 @@ class DashboardPermission(IsAuthenticated):
         return has_role(request.user, *User.Role.values)
 
 
+def _filters(data):
+    return dashboard_filters.resolve(product_id=data.get("product"), equipment_id=data.get("equipment"),
+                                     shift=data.get("shift"))
+
+
 class DashboardView(TenantAPIView):
     permission_classes = [DashboardPermission]
 
@@ -39,8 +47,9 @@ class DashboardView(TenantAPIView):
     def get(self, request):
         query = DashboardQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        site = selectors.site_scope(request.user, query.validated_data.get("site"))
-        return Response(selectors.dashboard(user=request.user, days=query.validated_data.get("days"), site=site))
+        d = query.validated_data
+        site = selectors.site_scope(request.user, d.get("site"))
+        return Response(selectors.dashboard(user=request.user, days=d.get("days"), site=site, filters=_filters(d)))
 
 
 class OptionsView(TenantAPIView):
@@ -220,8 +229,11 @@ class ExportView(TenantAPIView):
             sections, params = report["sections"], {"month": report["month"]}
             name = f"tracalys-rapport-{report['month']}.csv"
         else:
-            sections = report_selectors.tile_tables(user=request.user, code=d.get("tile"), days=d["days"], site=site)
-            params = {"tile": d.get("tile"), "days": d["days"]}
+            filters = _filters(d)
+            sections = report_selectors.tile_tables(user=request.user, code=d.get("tile"), days=d["days"], site=site,
+                                                    filters=filters)
+            params = {"tile": d.get("tile"), "days": d["days"],
+                      **{k: str(v) for k, v in d.items() if k in ("product", "equipment", "shift") and v}}
             name = f"tracalys-{d.get('tile')}-{d['days']}j.csv"
         if site is not None:
             params["site"] = str(site.id)
@@ -231,3 +243,56 @@ class ExportView(TenantAPIView):
         response = HttpResponse(text, content_type="text/csv; charset=utf-8")
         response["Content-Disposition"] = f'attachment; filename="{name}"'
         return response
+
+
+class SavedViewListView(TenantAPIView):
+    """Vues enregistrees de l'utilisateur connecte (jamais celles d'un collegue)."""
+
+    permission_classes = [DashboardPermission]
+
+    @extend_schema(responses={200: SavedViewSerializer(many=True)})
+    def get(self, request):
+        return Response(SavedViewSerializer(selectors.saved_views(request.user), many=True).data)
+
+    @extend_schema(request=SavedViewWriteSerializer, responses={201: SavedViewSerializer})
+    def post(self, request):
+        s = SavedViewWriteSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        site = selectors.site_scope(request.user, d.get("site"))
+        # Utilisateur rattache a un site : son site est impose partout, inutile de le garder dans la vue.
+        if request.user.site_id:
+            site = None
+        view = services.create_view(tenant_id=request.user.tenant_id, user=request.user, days=d["days"], site=site,
+                                    filters=_filters(d))
+        return Response(SavedViewSerializer(view).data, status=201)
+
+
+class SavedViewDetailView(TenantAPIView):
+    permission_classes = [DashboardPermission]
+
+    @extend_schema(responses={204: None})
+    def delete(self, request, view_id):
+        view = selectors.saved_view_or_404(request.user, view_id)
+        services.delete_view(tenant_id=request.user.tenant_id, user=request.user, view=view)
+        return Response(status=204)
+
+
+class SavedViewDefaultView(TenantAPIView):
+    """POST : vue par defaut (l'ancienne perd la marque). DELETE : plus de vue par defaut."""
+
+    permission_classes = [DashboardPermission]
+
+    def _set(self, request, view_id, is_default):
+        view = selectors.saved_view_or_404(request.user, view_id)
+        view = services.set_default_view(tenant_id=request.user.tenant_id, user=request.user, view=view,
+                                          is_default=is_default)
+        return Response(SavedViewSerializer(view).data)
+
+    @extend_schema(request=None, responses={200: SavedViewSerializer})
+    def post(self, request, view_id):
+        return self._set(request, view_id, True)
+
+    @extend_schema(request=None, responses={200: SavedViewSerializer})
+    def delete(self, request, view_id):
+        return self._set(request, view_id, False)

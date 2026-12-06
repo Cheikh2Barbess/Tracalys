@@ -6,6 +6,10 @@ const API_URL = process.env.API_INTERNAL_URL || "http://localhost:8000";
 const nextConfig = {
   // Django attend les URL avec "/" final : Next.js ne doit pas l'enlever.
   skipTrailingSlashRedirect: true,
+  // Next.js 16.2 et plus bloque en mode dev les fichiers /_next/* pour toute
+  // adresse autre que localhost : la page s'affiche mais ne reagit plus
+  // (connexion impossible). On autorise aussi 127.0.0.1. Sans effet en production.
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
   async rewrites() {
     return [
       // Avec "/" final (cas normal pour Django), puis sans.

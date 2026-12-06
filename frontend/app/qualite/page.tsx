@@ -20,7 +20,7 @@ type Lot = {
   block_reason: string;
   quality_checks?: { id: string; result: string; checked_at: string; moisture_pct: string | null; checks: Record<string, string>; username: string | null }[];
 };
-type Options = { criteria: Option[]; late_reasons: Option[] };
+type Options = { criteria: Option[]; late_reasons: Option[]; measures: boolean };
 const big = { fontSize: "1.05em", padding: "8px 12px", minHeight: 40 };
 
 export default function Qualite() {
@@ -54,7 +54,12 @@ export default function Qualite() {
     const form = new FormData(event.currentTarget);
     const moisture = String(form.get("moisture_pct") || "").trim().replace(",", ".");
     const late = lateFields(form);
+    const measure = (name: string) => String(form.get(name) || "").trim().replace(",", ".") || null;
     const payload: Record<string, unknown> = { checks, moisture_pct: moisture || null, ...late };
+    if (options?.measures) {
+      payload.aw = measure("aw");
+      payload.ph = measure("ph");
+    }
     if (late.occurred_at) {
       payload.checked_at = late.occurred_at;
       delete payload.occurred_at;
@@ -137,6 +142,19 @@ export default function Qualite() {
             Humidité mesurée <input name="moisture_pct" inputMode="decimal" style={{ ...big, width: 80 }} /> %{" "}
             <small style={{ color: "var(--muted)" }}>(facultatif, à reporter du testeur)</small>
           </label>
+          {options.measures && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
+              <label>
+                aw mesurée <input name="aw" inputMode="decimal" style={{ ...big, width: 80 }} />
+              </label>
+              <label>
+                pH mesuré <input name="ph" inputMode="decimal" style={{ ...big, width: 80 }} />
+              </label>
+              <small style={{ color: "var(--muted)" }}>
+                (facultatif. Si l&apos;article a une spécification, le critère aw ou pH se déduit de la mesure.)
+              </small>
+            </div>
+          )}
           <LateEntry reasons={options.late_reasons} label="Date et heure du contrôle" />
           <div>
             <button type="submit" style={{ ...big, fontWeight: "bold" }}>

@@ -99,7 +99,12 @@ QUALITY_CRITERIA = {
     "nuisibles": "Absence d'insectes ou de moisissures",
     "poids_net": "Poids net du colis",
     "etiquetage": "Étiquetage du colis (lot, statut bio)",
+    # Option « Contrôles aw, pH et dureté » (ecran Pipeline).
+    "aw": "Activité de l'eau (aw) dans la spécification",
+    "ph": "pH dans la spécification",
+    "durete": "Dureté (texture)",
 }
+QUALITY_OPTION_CRITERIA = ("aw", "ph", "durete")
 QUALITY_BLOCK = "controle_qualite_non_conforme"
 BLOCK_AUTO[QUALITY_BLOCK] = "Contrôle qualité non conforme"
 

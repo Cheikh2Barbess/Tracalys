@@ -176,13 +176,17 @@ class QualityCheckSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = QualityCheck
-        fields = ["id", "lot", "checks", "moisture_pct", "result", "comment", "checked_at", "created_at", "username"]
+        fields = ["id", "lot", "checks", "moisture_pct", "aw", "ph", "result", "comment", "checked_at", "created_at",
+                  "username"]
 
 
 class QualityCheckCreateSerializer(serializers.Serializer):
     checks = serializers.DictField(child=serializers.ChoiceField(choices=["ok", "nok"]),
                                    help_text="{code_critère: ok | nok}. Voir lots/quality-checks/options/.")
     moisture_pct = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+    aw = serializers.DecimalField(max_digits=4, decimal_places=3, required=False, allow_null=True,
+                                  help_text="Activité de l'eau, entre 0 et 1 (option aw, pH et dureté).")
+    ph = serializers.DecimalField(max_digits=4, decimal_places=2, required=False, allow_null=True)
     comment = serializers.CharField(required=False, allow_blank=True, default="")
     checked_at = serializers.DateTimeField(required=False, allow_null=True)
     late_reason_code = serializers.ChoiceField(choices=list(reasons.LATE_ENTRY), required=False, allow_blank=True,

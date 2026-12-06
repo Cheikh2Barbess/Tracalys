@@ -556,9 +556,25 @@ def transfer_lot(*, tenant_id, user, lot_id, to_site, quantity=None, unit=None, 
 
 @transaction.atomic
 def record_quality_check(*, tenant_id, user, lot_id, checks, moisture_pct=None, comment="", checked_at=None,
-                         late_reason_code="", late_comment=""):
+                         late_reason_code="", late_comment="", aw=None, ph=None):
     """Controle qualite d'un lot. Resultat deduit des criteres : un seul « nok » rend le lot non conforme,
-    et un lot disponible non conforme est bloque dans la meme transaction."""
+    et un lot disponible non conforme est bloque dans la meme transaction.
+
+    aw et pH (option activable) : mesures. Si l'article a une specification (aw ou pH maximum), le critere est
+    deduit de la mesure, pas coche a la main."""
+    checks = dict(checks)
+    if (aw is not None or ph is not None or set(checks) & set(reasons.QUALITY_OPTION_CRITERIA)):
+        require_module("aw_ph_durete", field="checks")
+    if aw is not None and not (0 <= aw <= 1):
+        raise ValidationError({"aw": ["aw entre 0 et 1."]})
+    if ph is not None and not (0 <= ph <= 14):
+        raise ValidationError({"ph": ["pH entre 0 et 14."]})
+    spec = Lot.objects.select_related("article").filter(pk=lot_id).first()
+    if spec is not None:
+        if aw is not None and spec.article.aw_max is not None:
+            checks["aw"] = "nok" if aw > spec.article.aw_max else "ok"
+        if ph is not None and spec.article.ph_max is not None:
+            checks["ph"] = "nok" if ph > spec.article.ph_max else "ok"
     unknown = sorted(set(checks) - set(reasons.QUALITY_CRITERIA))
     if unknown or not checks:
         raise ValidationError({"checks": ["Cochez au moins un critère de la liste."]})
@@ -576,12 +592,13 @@ def record_quality_check(*, tenant_id, user, lot_id, checks, moisture_pct=None, 
     comment = (comment or "").strip()
     check = QualityCheck.objects.create(
         tenant_id=tenant_id, lot=lot, checks=checks, moisture_pct=moisture_pct, result=result, comment=comment,
-        checked_at=checked_at, user=user,
+        checked_at=checked_at, user=user, aw=aw, ph=ph,
     )
     record_audit(tenant_id=tenant_id, user=user, action="create", entity=check, new_values={
         "lot_id": str(lot.id), "result": result, "checks": checks,
         "moisture_pct": str(moisture_pct) if moisture_pct is not None else None, "comment": comment,
-        "late_reason_code": late_reason_code,
+        "late_reason_code": late_reason_code, "aw": str(aw) if aw is not None else None,
+        "ph": str(ph) if ph is not None else None,
     })
     publish_event(tenant_id=tenant_id, event_type="quality_check.recorded",
                   payload={"check_id": str(check.id), "lot_id": str(lot.id), "result": result})

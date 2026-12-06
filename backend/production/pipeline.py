@@ -83,6 +83,7 @@ CATALOG = [
     _t(5, "conditionnement"),
     _t(5, "palettisation"),
     _o(5, "controle_qualite", "Contrôle qualité du lot (exigé pour expédier)", "/qualite"),
+    _m(5, "aw_ph_durete", "Contrôles aw, pH et dureté", "/qualite"),
     _m(5, "transfert", "Transfert entre usines", "/transferts"),
     _p(5, "etiquette_qr", "Étiquette carton avec QR code", FIN_P1),
     _p(5, "detecteur_metaux", "Test du détecteur de métaux", FIN_P1),

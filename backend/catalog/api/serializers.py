@@ -21,7 +21,8 @@ class ArticleSerializer(serializers.ModelSerializer):
         model = Article
         fields = [
             "id", "code", "name", "article_type", "base_unit", "shelf_life_days", "storage",
-            "is_active", "allergens_declared", "allergens", "yield_min_pct", "yield_max_pct", "created_at", "updated_at",
+            "is_active", "allergens_declared", "allergens", "yield_min_pct", "yield_max_pct", "aw_max", "ph_max", "created_at",
+            "updated_at",
         ]
         read_only_fields = ["id", "allergens_declared", "created_at", "updated_at"]
         # L'unicite du code est verifiee par le service (le tenant n'est pas dans la requete).

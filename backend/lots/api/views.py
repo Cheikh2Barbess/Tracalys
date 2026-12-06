@@ -273,9 +273,14 @@ class QualityOptionsView(TenantAPIView):
 
     @extend_schema(responses={200: dict})
     def get(self, request):
+        measures = module_active("aw_ph_durete")
+        criteria = {c: label for c, label in reasons.QUALITY_CRITERIA.items()
+                    if measures or c not in reasons.QUALITY_OPTION_CRITERIA}
         return Response({
-            "criteria": reasons.as_options(reasons.QUALITY_CRITERIA),
+            "criteria": reasons.as_options(criteria),
             "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
+            # Option du client : saisie de l'aw et du pH mesures (critere deduit si l'article a une specification).
+            "measures": measures,
         })
 
 

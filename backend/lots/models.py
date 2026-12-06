@@ -238,6 +238,9 @@ class QualityCheck(TenantModel):
     lot = models.ForeignKey(Lot, on_delete=models.PROTECT, related_name="quality_checks")
     checks = models.JSONField("critères", help_text="{code_critère: \"ok\" | \"nok\"}")
     moisture_pct = models.DecimalField("humidité mesurée (%)", max_digits=5, decimal_places=2, null=True, blank=True)
+    # Mesures du pilote (reponses du 05/12/2026). Hors specification de l'article : critere non conforme.
+    aw = models.DecimalField("activité de l'eau (aw)", max_digits=4, decimal_places=3, null=True, blank=True)
+    ph = models.DecimalField("pH", max_digits=4, decimal_places=2, null=True, blank=True)
     result = models.CharField("résultat", max_length=20, choices=Result.choices)
     comment = models.TextField("précision", blank=True)
     checked_at = models.DateTimeField("date du contrôle")

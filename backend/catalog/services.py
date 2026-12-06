@@ -12,6 +12,7 @@ from events.services import publish_event
 
 ARTICLE_FIELDS = [
     "code", "name", "article_type", "base_unit", "shelf_life_days", "storage", "is_active", "yield_min_pct", "yield_max_pct",
+    "aw_max", "ph_max",
 ]
 PARCEL_FIELDS = ["code", "locality", "area_ha", "organic_status", "is_active"]
 PARTNER_FIELDS = ["name", "is_supplier", "is_customer", "address", "city", "contact_name", "phone", "email", "is_active"]
@@ -92,8 +93,20 @@ def check_yield_range(minimum, maximum):
 
 
 @transaction.atomic
+def check_specs(aw_max, ph_max):
+    """Specification qualite : aw maximum entre 0 et 1, pH maximum entre 0 et 14 (vide = pas de specification)."""
+    errors = {}
+    if aw_max is not None and not (0 < aw_max <= 1):
+        errors["aw_max"] = ["aw maximum entre 0 et 1 (exemple : 0,65)."]
+    if ph_max is not None and not (0 < ph_max <= 14):
+        errors["ph_max"] = ["pH maximum entre 0 et 14."]
+    if errors:
+        raise ValidationError(errors)
+
+
 def create_article(*, tenant_id, user, allergens=None, audit_action="create", **fields):
     check_yield_range(fields.get("yield_min_pct"), fields.get("yield_max_pct"))
+    check_specs(fields.get("aw_max"), fields.get("ph_max"))
     allergens = check_allergen_declaration(article_type=fields.get("article_type"), allergens=allergens)
     _check_code_free(fields["code"])
     article = Article.objects.create(tenant_id=tenant_id, allergens_declared=allergens is not None, **fields)
@@ -119,6 +132,7 @@ def update_article(*, tenant_id, user, article, allergens=None, **changes):
 
     check_yield_range(changes.get("yield_min_pct", article.yield_min_pct),
                       changes.get("yield_max_pct", article.yield_max_pct))
+    check_specs(changes.get("aw_max", article.aw_max), changes.get("ph_max", article.ph_max))
     old = article_snapshot(article)
     new_type = changes.get("article_type", article.article_type)
     if allergens is not None:

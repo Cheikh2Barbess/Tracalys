@@ -76,6 +76,9 @@ class Article(TenantModel):
     yield_max_pct = models.DecimalField(
         "rendement attendu maximum (%)", max_digits=5, decimal_places=2, null=True, blank=True
     )
+    # Specification du produit (controle qualite) : au-dessus, le critere aw ou pH est non conforme.
+    aw_max = models.DecimalField("aw maximum", max_digits=4, decimal_places=3, null=True, blank=True)
+    ph_max = models.DecimalField("pH maximum", max_digits=4, decimal_places=2, null=True, blank=True)
 
     class Meta:
         verbose_name = "article"
@@ -86,6 +89,10 @@ class Article(TenantModel):
                 name="article_yield_range_valid",
             ),
             models.UniqueConstraint(fields=["tenant", "code"], name="article_unique_code_per_tenant"),
+            models.CheckConstraint(condition=Q(aw_max__isnull=True) | (Q(aw_max__gt=0) & Q(aw_max__lte=1)),
+                                   name="article_aw_max_range"),
+            models.CheckConstraint(condition=Q(ph_max__isnull=True) | (Q(ph_max__gt=0) & Q(ph_max__lte=14)),
+                                   name="article_ph_max_range"),
             models.CheckConstraint(
                 condition=Q(shelf_life_days__isnull=True) | Q(shelf_life_days__gte=1),
                 name="article_shelf_life_positive",

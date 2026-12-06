@@ -46,3 +46,12 @@ STOP_CANCEL = {
     "doublon": "Arrêt déclaré en double",
     OTHER: "Autre (préciser)",
 }
+
+# Annulation d'un chariot de la fiche four saisi par erreur.
+TROLLEY_CANCEL = {
+    "erreur_saisie": "Erreur de saisie",
+    "mauvais_four": "Mauvais four",
+    "mauvais_lot": "Mauvais lot",
+    "doublon": "Chariot saisi en double",
+    OTHER: "Autre (préciser)",
+}

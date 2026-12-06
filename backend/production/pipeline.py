@@ -40,8 +40,9 @@ def _o(block, code, label, path):
     return {"code": code, "block": block, "kind": Kind.OBLIGATOIRE, "label": label, "path": path}
 
 
-def _m(block, code, label, path):
-    return {"code": code, "block": block, "kind": Kind.MODULE, "label": label, "path": path}
+def _m(block, code, label, path, default=True):
+    # `default` : etat sans reglage. Une option qui ajoute une obligation part desactivee (le client l'active).
+    return {"code": code, "block": block, "kind": Kind.MODULE, "label": label, "path": path, "default": default}
 
 
 def _p(block, code, label, phase):
@@ -57,10 +58,14 @@ CATALOG = [
     _p(1, "estimation_recolte", "Estimation de récolte par parcelle", FIN_P1),
     _p(1, "inspection_interne", "Inspection interne des membres", "Phase 2"),
     _o(2, "reception", "Réception et création du lot", "/receptions"),
-    _p(2, "pesee_tare", "Pesée brute, tare et nombre de caisses", AVANT_SAISON),
+    _m(2, "variete_recolte", "Variété et date de récolte à la réception", "/receptions"),
+    _m(2, "parcelle_obligatoire", "Code parcelle obligatoire à la réception", "/receptions", default=False),
+    _m(2, "camion_transporteur", "Camion (plaque) et transporteur à la réception", "/receptions"),
+    _m(2, "pesee_tare", "Pesée par palette (caisses, palette vide, fruits, déchets)", "/receptions"),
     _p(2, "tri_entree", "Tri d'entrée en trois classes", AVANT_SAISON),
     _p(2, "collecte_hors_ligne", "Collecte en brousse hors ligne", "Phase 2"),
     _t(3, "murissement"),
+    _m(3, "retour_murissement", "Retour en stock de mûrissement des fruits pas assez mûrs", "/production"),
     _t(3, "lavage"),
     _t(3, "tri"),
     _t(3, "preparation"),
@@ -72,19 +77,22 @@ CATALOG = [
     _t(3, "pasteurisation"),
     _t(4, "sechage"),
     _t(4, "refroidissement"),
-    _p(4, "releves_sechoir", "Relevés de séchoir (température, humidité)", FIN_P1),
+    _m(4, "releves_sechoir", "Fiche four (chariots, claies, température et humidité)", "/four"),
     _p(4, "capteurs_sechoir", "Relevés automatiques par capteurs", "Phase 3"),
     _t(5, "tri_finition"),
     _t(5, "conditionnement"),
     _t(5, "palettisation"),
     _o(5, "controle_qualite", "Contrôle qualité du lot (exigé pour expédier)", "/qualite"),
+    _m(5, "aw_ph_durete", "Contrôles aw, pH et dureté", "/qualite"),
     _m(5, "transfert", "Transfert entre usines", "/transferts"),
+    _m(5, "declassement", "Déclassement de morceaux en un autre produit", "/declassement"),
     _p(5, "etiquette_qr", "Étiquette carton avec QR code", FIN_P1),
     _p(5, "detecteur_metaux", "Test du détecteur de métaux", FIN_P1),
     _p(5, "conditions_stockage", "Température et humidité du stockage", FIN_P1),
     _p(6, "analyses_labo", "Demande et résultat d'analyse par lot", AVANT_SAISON),
     _p(6, "plan_echantillonnage", "Plan d'échantillonnage", "Phase 2"),
     _m(7, "expedition", "Empotage et expédition (conteneur, plomb, COI)", "/expeditions"),
+    _m(7, "fiche_client", "Fiche de traçabilité par lot pour le client", "/expeditions"),
     _p(7, "donnees_coi", "Données du COI prêtes pour TRACES", AVANT_SAISON),
     _p(7, "documents_export", "Suivi des documents export", FIN_P1),
     _o(8, "tracabilite", "Recherche amont et aval", "/tracabilite"),
@@ -101,7 +109,7 @@ def module_active(code):
     from production.models import PipelineSetting
 
     setting = PipelineSetting.objects.filter(code=code).first()
-    return setting is None or setting.is_active
+    return BY_CODE[code].get("default", True) if setting is None else setting.is_active
 
 
 def require_module(code, field="non_field_errors"):

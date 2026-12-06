@@ -7,13 +7,15 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from catalog.models import Article, OrganicStatus, Parcel, Partner
+from catalog.models import Article, ListValue, OrganicStatus, Parcel, Partner
 from lots.models import Lot
 from core.sites import check_user_site, on_user_site, site_options
 from core.api import TenantAPIView
 from lots import reasons, selectors, services
 from lots.api.serializers import (
     ApprovalCreateSerializer,
+    DowngradeCreateSerializer,
+    DowngradeSerializer,
     QualityCheckCreateSerializer,
     QualityCheckSerializer,
     RecallQuerySerializer,
@@ -35,7 +37,10 @@ from lots.api.serializers import (
     TransferCreateSerializer,
     TransferSerializer,
 )
+from production.pipeline import module_active
 from tenants.models import Site, User
+
+RECEPTION_OPTIONS = ("variete_recolte", "parcelle_obligatoire", "camion_transporteur", "pesee_tare")
 from tenants.permissions import (
     ApprovalPermission, BlockLotPermission, LotPermission, ProductionPermission, QualityCheckPermission,
     ReceptionPermission, TraceabilityPermission,
@@ -96,6 +101,13 @@ class ReceptionView(TenantAPIView):
             data["parcel"] = Parcel.objects.filter(pk=parcel_id).first()
             if data["parcel"] is None:
                 raise ValidationError({"parcel": ["Introuvable."]})
+        for field in ("variety", "carrier"):
+            value_id = data.pop(field, None)
+            if value_id:
+                data[field] = ListValue.objects.filter(pk=value_id).first()
+                if data[field] is None:
+                    raise ValidationError({field: ["Introuvable."]})
+        data["pallets"] = [dict(p) for p in data.get("pallets", [])]
         lot = services.receive_lot(tenant_id=request.user.tenant_id, user=request.user, article=article,
                                    supplier=supplier, **data)
         return Response(_detail(lot.id), status=status.HTTP_201_CREATED)
@@ -117,6 +129,9 @@ class ReceptionOptionsView(TenantAPIView):
             "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
             "organic_statuses": [{"code": c, "label": label} for c, label in OrganicStatus.choices],
             "sites": site_options(request.user),
+            "carriers": [{"id": str(c.id), "label": c.label} for c in selectors.reception_carriers()],
+            # Options de reception activables par client (ecran Pipeline).
+            "options": {code: module_active(code) for code in RECEPTION_OPTIONS},
         })
 
 
@@ -260,9 +275,14 @@ class QualityOptionsView(TenantAPIView):
 
     @extend_schema(responses={200: dict})
     def get(self, request):
+        measures = module_active("aw_ph_durete")
+        criteria = {c: label for c, label in reasons.QUALITY_CRITERIA.items()
+                    if measures or c not in reasons.QUALITY_OPTION_CRITERIA}
         return Response({
-            "criteria": reasons.as_options(reasons.QUALITY_CRITERIA),
+            "criteria": reasons.as_options(criteria),
             "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
+            # Option du client : saisie de l'aw et du pH mesures (critere deduit si l'article a une specification).
+            "measures": measures,
         })
 
 
@@ -403,3 +423,49 @@ class CancelView(_ApprovalDecisionView):
 
     def decide(self, request, req, data):
         services.cancel_request(tenant_id=request.user.tenant_id, user=request.user, request_id=req.id)
+
+
+
+# Declassement -------------------------------------------------------------------
+
+
+class DowngradeListView(TenantAPIView):
+    permission_classes = [IsAuthenticated, LotPermission]
+
+    @extend_schema(responses={200: DowngradeSerializer(many=True)})
+    def get(self, request):
+        return Response(DowngradeSerializer(selectors.downgrades(user=request.user), many=True).data)
+
+
+class DowngradeView(TenantAPIView):
+    """Declasser une partie d'un lot en un autre produit (Admin, Qualite, Production, Operateur)."""
+
+    permission_classes = [IsAuthenticated, LotPermission]
+
+    @extend_schema(request=DowngradeCreateSerializer, responses={201: DowngradeSerializer})
+    def post(self, request, pk):
+        lot = selectors.lot_to_act_on_or_404(user=request.user, lot_id=pk)
+        serializer = DowngradeCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        article = Article.objects.filter(pk=data.pop("target_article")).first()
+        if article is None:
+            raise ValidationError({"target_article": ["Introuvable."]})
+        downgrade = services.downgrade_lot(tenant_id=request.user.tenant_id, user=request.user, lot_id=lot.id,
+                                           target_article=article, **data)
+        return Response(DowngradeSerializer(downgrade).data, status=status.HTTP_201_CREATED)
+
+
+class DowngradeOptionsView(TenantAPIView):
+    permission_classes = [IsAuthenticated, LotPermission]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        targets = Article.objects.filter(
+            is_active=True, article_type__in=[Article.Type.SEMI_FINI, Article.Type.FINI]).order_by("code")
+        return Response({
+            "lots": LotSerializer(selectors.downgradable_lots(user=request.user), many=True).data,
+            "articles": [{"id": str(a.id), "code": a.code, "name": a.name, "base_unit": a.base_unit} for a in targets],
+            "reasons": reasons.as_options(reasons.DOWNGRADE),
+            "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
+        })

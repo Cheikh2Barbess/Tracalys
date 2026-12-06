@@ -76,6 +76,9 @@ class Article(TenantModel):
     yield_max_pct = models.DecimalField(
         "rendement attendu maximum (%)", max_digits=5, decimal_places=2, null=True, blank=True
     )
+    # Specification du produit (controle qualite) : au-dessus, le critere aw ou pH est non conforme.
+    aw_max = models.DecimalField("aw maximum", max_digits=4, decimal_places=3, null=True, blank=True)
+    ph_max = models.DecimalField("pH maximum", max_digits=4, decimal_places=2, null=True, blank=True)
 
     class Meta:
         verbose_name = "article"
@@ -86,6 +89,10 @@ class Article(TenantModel):
                 name="article_yield_range_valid",
             ),
             models.UniqueConstraint(fields=["tenant", "code"], name="article_unique_code_per_tenant"),
+            models.CheckConstraint(condition=Q(aw_max__isnull=True) | (Q(aw_max__gt=0) & Q(aw_max__lte=1)),
+                                   name="article_aw_max_range"),
+            models.CheckConstraint(condition=Q(ph_max__isnull=True) | (Q(ph_max__gt=0) & Q(ph_max__lte=14)),
+                                   name="article_ph_max_range"),
             models.CheckConstraint(
                 condition=Q(shelf_life_days__isnull=True) | Q(shelf_life_days__gte=1),
                 name="article_shelf_life_positive",
@@ -190,3 +197,33 @@ class Parcel(TenantModel):
 
     def __str__(self):
         return self.code
+
+
+class ListValue(TenantModel):
+    """Valeur d'une liste de choix propre a chaque entreprise (regle du 26/11/2026 : listes codees, pas de texte libre).
+
+    Variete : rattachee a un article (Kent, Amelie et Brooks pour la mangue). Transporteur : sans article.
+    On ne supprime pas une valeur deja utilisee : on la desactive.
+    """
+
+    class List(models.TextChoices):
+        VARIETE = "variete", "Variété"
+        TRANSPORTEUR = "transporteur", "Transporteur"
+
+    list_code = models.CharField("liste", max_length=30, choices=List.choices)
+    label = models.CharField("libellé", max_length=100)
+    article = models.ForeignKey(Article, on_delete=models.PROTECT, null=True, blank=True, related_name="list_values")
+    is_active = models.BooleanField("actif", default=True)
+
+    class Meta:
+        verbose_name = "valeur de liste"
+        constraints = [
+            models.UniqueConstraint("tenant", "list_code", "article", Lower("label"), nulls_distinct=False,
+                                    name="listvalue_unique_label"),
+            models.CheckConstraint(condition=~Q(list_code="variete") | Q(article__isnull=False),
+                                   name="listvalue_variety_has_article"),
+        ]
+        indexes = [models.Index(fields=["tenant", "list_code"])]
+
+    def __str__(self):
+        return self.label

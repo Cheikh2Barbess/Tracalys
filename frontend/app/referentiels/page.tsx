@@ -4,7 +4,7 @@
 // Le filtrage et la pagination sont faits par l'API (rapide meme avec des milliers de lignes).
 // Les regles (allergenes obligatoires, fichier refuse en entier) sont appliquees par l'API.
 import { FormEvent, useEffect, useState } from "react";
-import { EquipmentSection, ParcelSection, RouteSection, SiteSection, StepSection } from "@/components/ProductionReferentials";
+import { EquipmentSection, ListValueSection, ParcelSection, RouteSection, SiteSection, StepSection } from "@/components/ProductionReferentials";
 import { api, ApiError } from "@/lib/api";
 
 const UNIT_LABEL: Record<string, string> = { kg: "kg", l: "L", unite: "unité(s)" };
@@ -21,6 +21,8 @@ type Article = {
   allergens: Record<string, string> | null;
   yield_min_pct: string | null;
   yield_max_pct: string | null;
+  aw_max?: string | null;
+  ph_max?: string | null;
 };
 type Partner = {
   id: string;
@@ -85,6 +87,8 @@ function ArticleEditor({
       is_active: form.get("is_active") === "on",
       yield_min_pct: pct("yield_min_pct"),
       yield_max_pct: pct("yield_max_pct"),
+      aw_max: pct("aw_max"),
+      ph_max: pct("ph_max"),
     };
     if (needsAllergens) {
       payload.allergens = Object.fromEntries(allergens.map((a) => [a.code, String(form.get(`allergen_${a.code}`))]));
@@ -163,6 +167,14 @@ function ArticleEditor({
             (kg obtenus pour 100 kg consommés. Exemple : 13 kg frais pour 1 kg séché = 7,7 %. Hors fourchette, le bilan matière
             signale l&apos;écart.)
           </small>
+        </label>
+      )}
+      {articleType !== "emballage" && (
+        <label>
+          Spécification au contrôle qualité : aw maximum{" "}
+          <input name="aw_max" inputMode="decimal" style={{ width: 60 }} defaultValue={article?.aw_max ?? ""} />, pH maximum{" "}
+          <input name="ph_max" inputMode="decimal" style={{ width: 60 }} defaultValue={article?.ph_max ?? ""} />{" "}
+          <small style={{ color: "var(--muted)" }}>(facultatif. Au-dessus, le critère est non conforme et le lot est bloqué.)</small>
         </label>
       )}
       <label>
@@ -705,6 +717,7 @@ export default function Referentiels() {
       <ArticleSection allergens={allergens} />
       <PartnerSection />
       <ParcelSection />
+      <ListValueSection />
       <SiteSection />
       <StepSection />
       <RouteSection />

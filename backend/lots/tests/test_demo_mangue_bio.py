@@ -276,3 +276,21 @@ def test_reset_refuses_when_a_demo_username_belongs_to_a_real_client(tenant_a):
         call_command("demo_mangue_bio", password=PASSWORD, reset=True)
     tenant_a.refresh_from_db()
     assert tenant_a.is_active and tenant_a.name == "Entreprise A"
+
+
+def test_pilot_paper_forms_are_in_the_demo(demo):
+    """Fiches papier du pilote (05/12/2026) : variete, recolte, camion, palettes, fiche four, aw et pH, declassement."""
+    from lots.models import Downgrade, QualityCheck, ReceptionPallet
+    from production.models import DryerTrolley
+
+    with tenant_context(demo.tenant_id):
+        mango = Lot.objects.filter(article__code="MGAF")
+        assert not mango.filter(variety__isnull=True).exists()
+        assert not mango.filter(harvest_date__isnull=True).exists()
+        assert mango.exclude(truck_plate="").count() == mango.count()
+        assert ReceptionPallet.objects.count() == 4
+        trolleys = DryerTrolley.objects.all()
+        assert trolleys.count() == 16 and not trolleys.filter(unloaded_at__isnull=True).exists()
+        assert Downgrade.objects.get().lot.article.code == "MGAB"
+        assert QualityCheck.objects.filter(aw__isnull=False, lot__article__code="MGAC").exists()
+        assert not QualityCheck.objects.filter(checks__aw="nok").exists()

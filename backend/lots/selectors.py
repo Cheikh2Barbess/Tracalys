@@ -9,9 +9,9 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 from django.http import Http404
 
-from catalog.models import Article, Parcel, Partner
+from catalog.models import Article, ListValue, Parcel, Partner
 from core.sites import check_user_site, locked_site_id, on_user_site
-from lots.models import ApprovalRequest, Lot, LotLink, Movement
+from lots.models import ApprovalRequest, Downgrade, Lot, LotLink, Movement
 from tenants.models import User
 
 ZERO = Value(Decimal("0"), output_field=DecimalField(max_digits=18, decimal_places=3))
@@ -21,7 +21,7 @@ MAX_DEPTH = 20
 
 def lots(*, article_id=None, status=None, search=None):
     qs = (
-        Lot.objects.select_related("article", "supplier", "parcel", "site")
+        Lot.objects.select_related("article", "supplier", "parcel", "site", "variety", "carrier")
         .annotate(balance=Coalesce(Sum("movements__quantity"), ZERO))
         .order_by("-created_at")
     )
@@ -135,8 +135,17 @@ def approval_or_404(*, user, request_id):
 
 
 def reception_articles():
-    """Articles actifs, avec leurs conditionnements, pour la liste deroulante de l'ecran de reception."""
-    return Article.objects.filter(is_active=True).prefetch_related("conversions").order_by("article_type", "code")
+    """Articles actifs, avec leurs conditionnements et varietes, pour la liste deroulante de l'ecran de reception."""
+    varieties = ListValue.objects.filter(list_code=ListValue.List.VARIETE, is_active=True).order_by("label")
+    return (
+        Article.objects.filter(is_active=True)
+        .prefetch_related("conversions", Prefetch("list_values", queryset=varieties, to_attr="active_varieties"))
+        .order_by("article_type", "code")
+    )
+
+
+def reception_carriers():
+    return ListValue.objects.filter(list_code=ListValue.List.TRANSPORTEUR, is_active=True).order_by("label")
 
 
 def reception_suppliers():
@@ -161,8 +170,11 @@ def recent_receptions(*, user, limit=50):
     reversal = Movement.objects.filter(reverses=OuterRef("pk"))
     qs = (
         Movement.objects.filter(movement_type=Movement.Type.RECEPTION)
-        .select_related("lot__article", "lot__parcel", "partner", "user")
+        .select_related("lot__article", "lot__parcel", "lot__variety", "lot__carrier", "partner", "user")
         .annotate(
+            pallet_count=Count("lot__pallets"),
+            crate_count=Sum("lot__pallets__crate_count"),
+            waste_kg=Sum("lot__pallets__waste_kg"),
             other_movements=Coalesce(Subquery(others, output_field=IntegerField()), 0),
             reversed=Exists(reversal),
             reversal_reason=Subquery(reversal.values("reason")[:1]),
@@ -348,3 +360,18 @@ def fefo_first_ids(lot_list):
             first[key] = lot.expiry_date
     return {lot.id for lot in lot_list if lot.expiry_date is not None
             and lot.expiry_date == first[(lot.article_id, lot.site_id)]}
+
+
+def downgrades(*, user, limit=100):
+    qs = Downgrade.objects.select_related("source_lot__article", "lot__article", "user").order_by("-occurred_at")
+    return on_user_site(qs, user, "lot__site_id")[:limit]
+
+
+def downgradable_lots(*, user):
+    """Lots disponibles avec du stock, hors emballages et matieres premieres (des morceaux se declassent)."""
+    qs = (
+        lots().filter(status=Lot.Status.DISPONIBLE)
+        .exclude(article__article_type__in=[Article.Type.EMBALLAGE, Article.Type.MATIERE])
+        .filter(balance__gt=0)
+    )
+    return on_user_site(qs, user)[:300]

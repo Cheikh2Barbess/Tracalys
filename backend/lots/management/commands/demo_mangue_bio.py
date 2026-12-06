@@ -18,6 +18,11 @@ Chiffres de reference (sources publiques, citees dans le script de demo) :
   mangue 14 a 19 % de la pulpe, ananas 13 a 17 %, coco 50 a 55 %. Les rendements de murissement, de lavage, de tri,
   de cassage et de parage sont FICTIFS (a remplacer par ceux du pilote).
 
+Fiches papier du pilote (05/12/2026), valeurs FICTIVES : varietes (Amelie, Kent, Brooks), date de recolte, plaque
+et transporteur, pesee par palette (livraisons du 9 juin), fiche four des sechoirs Nord 1 et 2 (9 juin), aw et pH au
+controle des cartons de mangue (specification de demonstration aw 0,65 et pH 4,5 au plus, a remplacer par celle du
+pilote), declassement de 2 kg de brisures (9 juin). Le retour en stock de murissement se montre en direct.
+
 Horloge simulee : l'historique couvre une saison passee. Pour que chaque saisie porte une heure de saisie realiste
 (quelques minutes apres le geste), la commande avance une horloge simulee pendant la creation, puis rend l'heure
 reelle. Seules trois saisies sont volontairement tardives, avec leur motif. Rien n'est modifie apres coup :
@@ -330,6 +335,7 @@ class Demo:
         self.parcels = {}
         self.boxes = {}  # site -> [lot de cartons vides, cartons restants, date de livraison]
         self.clock = None
+        self.trucks = 0
 
     @property
     def op(self):
@@ -398,9 +404,12 @@ class Demo:
         # Bilan de matiere seche : pulpe a 83,5 % d'eau (USDA), sechee a 14 % : 19,2 % au plus, sans aucune perte.
         article("sechee", "MGAS", "Mangue Amélie séchée en vrac", "semi_fini", shelf_life_days=365,
                 band=("14", "19"))
+        # Specification aw et pH : valeurs de DEMONSTRATION, a remplacer par celles du pilote.
+        spec = {"aw_max": Decimal("0.650"), "ph_max": Decimal("4.50")}
         article("triee", "MGAT", "Mangue séchée triée", "semi_fini", shelf_life_days=365)
+        article("brisures", "MGAB", "Mangue séchée, brisures (déclassée)", "semi_fini", shelf_life_days=365)
         article("carton", "MGAC", "Mangue séchée, carton vrac 10 kg", "fini", conversion=("carton", "10"),
-                shelf_life_days=365)
+                shelf_life_days=365, **spec)
         article("palette", "MGAP", "Mangue séchée, palette de cartons", "fini", shelf_life_days=365)
         article("ananas", "ANAF", "Ananas Pain de sucre frais", "matiere", conversion=("caisse", "15"))
         article("ananas_lave", "ANAL", "Ananas lavé", "semi_fini", shelf_life_days=2)
@@ -432,6 +441,15 @@ class Demo:
                 tenant_id=t, user=u, producer=p[parcel], code=parcel, locality=village, area_ha=Decimal(area),
                 organic_status=status,
             )
+        # Listes de choix de l'entreprise : varietes de mangue (reponses du pilote) et transporteurs (fictifs).
+        self.varieties = {
+            label: catalog.create_list_value(tenant_id=t, user=u, list_code="variete", label=label, article=a["mangue"])
+            for label in ("Amélie", "Kent", "Brooks")
+        }
+        self.carriers = [
+            catalog.create_list_value(tenant_id=t, user=u, list_code="transporteur", label=label)
+            for label in ("Transports Savane (démo)", "Logistique du Nord (démo)")
+        ]
         p["emballages"] = catalog.create_partner(
             tenant_id=t, user=u, name="Emballages Lagunaires (démo)", is_supplier=True, city="Abidjan",
             address="Zone industrielle de Yopougon, Abidjan",
@@ -489,15 +507,44 @@ class Demo:
     # Saisies ----------------------------------------------------------------------
 
     def _receive(self, article, parcel, count, at, site, unit="caisse", visual_ok=True, reason_code="",
-                 temperature="29.5", late=None):
+                 temperature="29.5", late=None, variety="Amélie", pallets=None):
         parcel = self.parcels[parcel]
+        extra = {}
+        if article.id == self.a["mangue"].id:
+            # Recolte la veille, camion d'un transporteur de la liste (plaque fictive).
+            self.trucks += 1
+            extra = {"variety": self.varieties[variety], "harvest_date": at.date() - datetime.timedelta(days=1),
+                     "truck_plate": f"{2400 + self.trucks % 37} DM 0{1 + self.trucks % 3}",
+                     "carrier": self.carriers[self.trucks % 2]}
+        if pallets:
+            # Fiche de reception par palette : la quantite du lot est calculee (fruits moins dechets).
+            extra["pallets"] = [{"crate_count": c, "pallet_tare_kg": Decimal(t), "fruit_weight_kg": Decimal(f),
+                                 "waste_kg": Decimal(w)} for c, t, f, w in pallets]
+            count, unit = None, ""
         return services.receive_lot(
             tenant_id=self.t, user=self.op, article=article, supplier=parcel.producer, supplier_lot_code="",
-            parcel=parcel, quantity=Decimal(count), unit=unit, date_type="ddm",
+            parcel=parcel, quantity=None if count is None else Decimal(count), unit=unit, date_type="ddm",
             # Fruit frais : date courte, simple repere de fraicheur.
             expiry_date=at.date() + datetime.timedelta(days=10), visual_ok=visual_ok, reason_code=reason_code,
-            temperature_c=Decimal(temperature), occurred_at=at, site=site, **self._when(at, late=late),
+            temperature_c=Decimal(temperature), occurred_at=at, site=site, **extra, **self._when(at, late=late),
         )
+
+    def _trolleys(self, lot, dryer, start, end, count, trays=25):
+        """Fiche four (valeurs FICTIVES) : chariots entres un par un, sortis ensemble a la fin du sechage."""
+        loaded = []
+        for n in range(count):
+            at = start + n * 4 * MIN
+            self.clock.set(at + 5 * MIN)
+            loaded.append(production.load_trolley(
+                tenant_id=self.t, user=self.op, equipment=dryer, lot=lot, trolley_code=f"C-{n + 1:02d}",
+                tray_count=trays, temp_in_c=Decimal("65.0"), rh_in_pct=Decimal(str(38 + n % 4)), loaded_at=at,
+            ))
+        for n, trolley in enumerate(loaded):
+            at = end + n * 3 * MIN
+            self.clock.set(at + 5 * MIN)
+            production.unload_trolley(tenant_id=self.t, user=self.op, trolley_id=trolley.id,
+                                      temp_out_c=Decimal("62.5"), rh_out_pct=Decimal(str(14 + n % 3)),
+                                      unloaded_at=at)
 
     def _run(self, step, equipment, inputs, article, quantity, start, end, unit=None, waste=None, user=None,
              late=None):
@@ -509,11 +556,12 @@ class Demo:
             waste_comment=waste[2] if waste and len(waste) > 2 else "", **self._when(end, delay=20, late=late),
         ).output_lot
 
-    def _qc(self, lot, at, moisture, failed=(), comment=""):
+    def _qc(self, lot, at, moisture, failed=(), comment="", aw=None, ph=None):
         return services.record_quality_check(
             tenant_id=self.t, user=self.qa, lot_id=lot.id, moisture_pct=Decimal(moisture),
             checks={code: "nok" if code in failed else "ok" for code in QUALITY_CRITERIA}, comment=comment,
-            checked_at=at, **self._when(at, delay=10),
+            checked_at=at, aw=Decimal(aw) if aw else None, ph=Decimal(ph) if ph else None,
+            **self._when(at, delay=10),
         )
 
     def _ship(self, lines, at, customer, serial, site, bl=True):
@@ -580,15 +628,15 @@ class Demo:
         if i == MANGO_FOREIGN_BODY:
             # Fragment de noyau trouve : lot bloque automatiquement, retrie, debloque apres double validation
             # (Qualite demande, Production valide), puis nouveau controle conforme.
-            self._qc(carton, check_at, moisture, failed=("corps_etrangers",))
+            self._qc(carton, check_at, moisture, failed=("corps_etrangers",), aw="0.60", ph="4.10")
             self.clock.set(check_at + 2 * H)
             req = services.request_approval(tenant_id=self.t, user=self.qa, lot_id=carton.id, action="release",
                                             reason_code="cause_corrigee")
             self.clock.set(check_at + 5 * H)
             services.approve_request(tenant_id=self.t, user=self.prod, request_id=req.id)
-            self._qc(carton, check_at + 6 * H, moisture)
+            self._qc(carton, check_at + 6 * H, moisture, aw="0.60", ph="4.10")
         else:
-            self._qc(carton, check_at, moisture)
+            self._qc(carton, check_at, moisture, aw=f"0.{55 + (i % 5) * 2}", ph=f"4.{(i % 4) * 1}0")
         return carton
 
     def _mango_2025(self, nord):
@@ -643,6 +691,7 @@ class Demo:
             tenant_id=self.t, user=self.op, article=lot.article, supplier=lot.supplier, supplier_lot_code="",
             parcel=lot.parcel, quantity=first.quantity, unit=lot.article.base_unit, date_type=lot.date_type,
             expiry_date=lot.expiry_date, temperature_c=lot.reception_temperature_c, occurred_at=at, site=lot.site,
+            variety=lot.variety, harvest_date=lot.harvest_date, truck_plate=lot.truck_plate, carrier=lot.carrier,
         )
 
     def _actions(self, today, ongoing_stop, blocked_lot):
@@ -695,9 +744,12 @@ class Demo:
 
         # Lot du 9 juin, montre en direct : trois parcelles bio, toutes les etapes du parcours, deux sechoirs.
         day = D(2026, 6, 9)
-        r1 = self._receive(a["mangue"], "NAP-07", "75", _at(day, 7, 5), nord, temperature="28.5")
-        r2 = self._receive(a["mangue"], "SIN-03", "70", _at(day, 7, 30), nord, temperature="29.0")
-        r3 = self._receive(a["mangue"], "KAR-12", "75", _at(day, 7, 55), nord, temperature="29.5")
+        # Pesee par palette (fiche de reception) : 75 caisses = 1 500 kg acceptes, 70 caisses = 1 400 kg.
+        r1 = self._receive(a["mangue"], "NAP-07", "75", _at(day, 7, 5), nord, temperature="28.5",
+                           pallets=[(38, "25.0", "768.0", "8.0"), (37, "24.5", "746.0", "6.0")])
+        r2 = self._receive(a["mangue"], "SIN-03", "70", _at(day, 7, 30), nord, temperature="29.0", variety="Kent",
+                           pallets=[(36, "25.0", "725.5", "5.5"), (34, "24.0", "684.0", "4.0")])
+        r3 = self._receive(a["mangue"], "KAR-12", "75", _at(day, 7, 55), nord, temperature="29.5", variety="Kent")
         # Livraison refusee (piqures de mouche des fruits) : bloquee a la reception, detruite apres double validation.
         bad = self._receive(a["mangue"], "NIO-05", "40", _at(day, 8, 20), nord, visual_ok=False,
                             reason_code="contamination", temperature="31.0")
@@ -724,6 +776,9 @@ class Demo:
         pre2 = self._run("pretraitement", e["PRT-N1"], [(pulp2, "1084")], a["pulpe"], "1080", _at(d12, 16),
                          _at(d12, 17), waste=("4", "chutes"))
         d13 = d12 + datetime.timedelta(days=1)
+        # Fiche four : 8 chariots de 25 claies par sechoir (valeurs fictives), jamais deux fruits dans un four.
+        self._trolleys(pre1, e["SEC-N1"], _at(d12, 17), _at(d13, 13), 8)
+        self._trolleys(pre2, e["SEC-N2"], _at(d12, 18), _at(d13, 14), 8)
         sec1 = self._run("sechage", e["SEC-N1"], [(pre1, "1100")], a["sechee"], "165", _at(d12, 17), _at(d13, 13))
         # Sechoir 2 : 13 % de la pulpe, sous la fourchette (14 a 19 %). Ecart signale au bilan matiere.
         sec2 = self._run("sechage", e["SEC-N2"], [(pre2, "1080")], a["sechee"], "140", _at(d12, 18), _at(d13, 14))
@@ -732,10 +787,14 @@ class Demo:
         t2 = self._run("tri_finition", e["TRF-N1"], [(sec2, "140")], a["triee"], "137", _at(d13, 15, 30),
                        _at(d13, 17, 30), waste=("3", "chutes"))
         d15 = d13 + datetime.timedelta(days=2)
-        c1 = self._pack(t1, 162, a["carton"], _at(d15, 8), e["CDT-N1"], nord)
+        # Declassement : 2 kg de morceaux casses du lot trie deviennent des brisures (reste lie au lot d'origine).
+        self.clock.set(_at(d15, 7, 40))
+        services.downgrade_lot(tenant_id=self.t, user=self.qa, lot_id=t1.id, target_article=a["brisures"],
+                               quantity=Decimal("2"), reason_code="brisures", occurred_at=_at(d15, 7, 30))
+        c1 = self._pack(t1, 160, a["carton"], _at(d15, 8), e["CDT-N1"], nord)
         c2 = self._pack(t2, 137, a["carton"], _at(d15, 12), e["CDT-N1"], nord)
-        self._qc(c1, _at(d15, 12), "14.1")
-        self._qc(c2, _at(d15, 16), "14.6")
+        self._qc(c1, _at(d15, 12), "14.1", aw="0.58", ph="4.00")
+        self._qc(c2, _at(d15, 16), "14.6", aw="0.62", ph="4.20")
         pal = self._run("palettisation", e["CDT-N1"], [(c1, "160"), (c2, "130")], a["palette"], "290",
                         _at(d15 + datetime.timedelta(days=1), 9), _at(d15 + datetime.timedelta(days=1), 10))
         self._ship([(pal, Decimal("290"), None)], _at(D(2026, 7, 6), 7), p["rotterdam"], "260600", nord)
@@ -762,7 +821,7 @@ class Demo:
         tri3 = self._run("tri_finition", e["TRF-N1"], [(sec3, "212")], a["triee"], "208", _at(d20, 14),
                          _at(d20, 16), waste=("4", "chutes"))
         c3 = self._pack(tri3, 208, a["carton"], _at(d20 + datetime.timedelta(days=2), 8), e["CDT-N1"], nord)
-        self._qc(c3, _at(d20 + datetime.timedelta(days=2), 12), "13.9")
+        self._qc(c3, _at(d20 + datetime.timedelta(days=2), 12), "13.9", aw="0.57", ph="3.90")
         self._ship([(c3, Decimal("8"), "carton")], _at(D(2026, 7, 9), 7), p["lyon"], "260700", nord)
 
         # Expeditions de la saison, en groupage (LCL) : quelques centaines de cartons par client et par mois.

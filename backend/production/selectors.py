@@ -15,6 +15,7 @@ from production.models import (
     DEFAULT_ACTIVE_STEPS,
     Equipment,
     LineStop,
+    DryerTrolley,
     PipelineSetting,
     ProductionInput,
     ProductionRun,
@@ -130,7 +131,7 @@ def pipeline():
             step = production[item["code"]]
             row.update(label=step["label"], is_active=step["is_active"], locked=False)
         elif item["kind"] == Kind.MODULE:
-            row.update(label=item["label"], is_active=modules.get(item["code"], True), locked=False)
+            row.update(label=item["label"], is_active=modules.get(item["code"], item.get("default", True)), locked=False)
         else:
             row.update(label=item["label"], is_active=item["kind"] == Kind.OBLIGATOIRE, locked=True)
         blocks[item["block"]]["steps"].append(row)
@@ -395,3 +396,27 @@ def shift_summary(*, start, end, site_id=None, now=None):
         "open_actions": {"count": actions.count(),
                          "overdue": actions.filter(due_date__lt=timezone.localdate(now)).count()},
     }
+
+
+def trolleys(*, user, day=None, equipment_id=None, open_only=False, lot_id=None):
+    """Chariots de la fiche four : ceux d'un jour (entres ce jour-la ou encore dedans), d'un four, d'un lot."""
+    from core.sites import on_user_site
+
+    qs = DryerTrolley.objects.select_related("equipment", "lot__article", "site", "user", "unloaded_by")
+    if day is not None:
+        qs = qs.filter(Q(loaded_at__date=day) | Q(unloaded_at__isnull=True, cancelled_at__isnull=True,
+                                                  loaded_at__date__lt=day))
+    if equipment_id:
+        qs = qs.filter(equipment_id=equipment_id)
+    if lot_id:
+        qs = qs.filter(lot_id=lot_id)
+    if open_only:
+        qs = qs.filter(unloaded_at__isnull=True, cancelled_at__isnull=True)
+    return on_user_site(qs.order_by("equipment__code", "loaded_at"), user)
+
+
+def trolley_or_404(*, trolley_id, user):
+    trolley = trolleys(user=user).filter(pk=trolley_id).first()
+    if trolley is None:
+        raise Http404
+    return trolley

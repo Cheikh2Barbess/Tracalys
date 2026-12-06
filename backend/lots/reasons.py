@@ -99,7 +99,12 @@ QUALITY_CRITERIA = {
     "nuisibles": "Absence d'insectes ou de moisissures",
     "poids_net": "Poids net du colis",
     "etiquetage": "Étiquetage du colis (lot, statut bio)",
+    # Option « Contrôles aw, pH et dureté » (ecran Pipeline).
+    "aw": "Activité de l'eau (aw) dans la spécification",
+    "ph": "pH dans la spécification",
+    "durete": "Dureté (texture)",
 }
+QUALITY_OPTION_CRITERIA = ("aw", "ph", "durete")
 QUALITY_BLOCK = "controle_qualite_non_conforme"
 BLOCK_AUTO[QUALITY_BLOCK] = "Contrôle qualité non conforme"
 
@@ -126,3 +131,14 @@ def text(codes, code, comment):
 
 def as_options(codes):
     return [{"code": c, "label": label} for c, label in codes.items()]
+
+# Declassement de morceaux non conformes en un autre produit (reponses du pilote, 05/12/2026).
+DOWNGRADE = {
+    "brisures": "Morceaux cassés ou brisures",
+    "calibre": "Taille hors calibre",
+    "couleur": "Couleur non conforme",
+    "aspect": "Aspect (taches, brûlures)",
+    "humidite": "Humidité hors spécification",
+    "durete": "Dureté (trop dur ou trop mou)",
+    OTHER: "Autre (préciser)",
+}

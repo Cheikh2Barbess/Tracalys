@@ -18,7 +18,15 @@ export type Run = {
   output_article_name: string;
   organic_status: string;
   base_unit: string;
-  inputs: { lot_code: string; article_code: string; quantity: string; base_unit: string; parcel_code: string | null; organic_status: string }[];
+  inputs: {
+    lot_code: string;
+    article_code: string;
+    quantity: string;
+    returned_quantity?: string;
+    base_unit: string;
+    parcel_code: string | null;
+    organic_status: string;
+  }[];
   input_quantity: string;
   output_quantity: string;
   waste_quantity: string;

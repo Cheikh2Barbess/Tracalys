@@ -7,11 +7,12 @@ from rest_framework.exceptions import ValidationError
 
 from audit.services import record_audit
 from catalog import selectors
-from catalog.models import Article, ArticleAllergen, Parcel, Partner, UnitConversion
+from catalog.models import Article, ArticleAllergen, ListValue, Parcel, Partner, UnitConversion
 from events.services import publish_event
 
 ARTICLE_FIELDS = [
     "code", "name", "article_type", "base_unit", "shelf_life_days", "storage", "is_active", "yield_min_pct", "yield_max_pct",
+    "aw_max", "ph_max",
 ]
 PARCEL_FIELDS = ["code", "locality", "area_ha", "organic_status", "is_active"]
 PARTNER_FIELDS = ["name", "is_supplier", "is_customer", "address", "city", "contact_name", "phone", "email", "is_active"]
@@ -92,8 +93,20 @@ def check_yield_range(minimum, maximum):
 
 
 @transaction.atomic
+def check_specs(aw_max, ph_max):
+    """Specification qualite : aw maximum entre 0 et 1, pH maximum entre 0 et 14 (vide = pas de specification)."""
+    errors = {}
+    if aw_max is not None and not (0 < aw_max <= 1):
+        errors["aw_max"] = ["aw maximum entre 0 et 1 (exemple : 0,65)."]
+    if ph_max is not None and not (0 < ph_max <= 14):
+        errors["ph_max"] = ["pH maximum entre 0 et 14."]
+    if errors:
+        raise ValidationError(errors)
+
+
 def create_article(*, tenant_id, user, allergens=None, audit_action="create", **fields):
     check_yield_range(fields.get("yield_min_pct"), fields.get("yield_max_pct"))
+    check_specs(fields.get("aw_max"), fields.get("ph_max"))
     allergens = check_allergen_declaration(article_type=fields.get("article_type"), allergens=allergens)
     _check_code_free(fields["code"])
     article = Article.objects.create(tenant_id=tenant_id, allergens_declared=allergens is not None, **fields)
@@ -119,6 +132,7 @@ def update_article(*, tenant_id, user, article, allergens=None, **changes):
 
     check_yield_range(changes.get("yield_min_pct", article.yield_min_pct),
                       changes.get("yield_max_pct", article.yield_max_pct))
+    check_specs(changes.get("aw_max", article.aw_max), changes.get("ph_max", article.ph_max))
     old = article_snapshot(article)
     new_type = changes.get("article_type", article.article_type)
     if allergens is not None:
@@ -279,3 +293,56 @@ def update_parcel(*, tenant_id, user, parcel, **changes):
         record_audit(tenant_id=tenant_id, user=user, action="update", entity=parcel, old_values=old, new_values=new)
         publish_event(tenant_id=tenant_id, event_type="parcel.updated", payload={"parcel_id": str(parcel.id)})
     return parcel
+
+
+# Listes de choix (varietes, transporteurs) ---------------------------------------
+
+
+def list_value_snapshot(value):
+    return {"list_code": value.list_code, "label": value.label, "is_active": value.is_active,
+            "article_id": str(value.article_id) if value.article_id else None}
+
+
+def _check_list_value(*, list_code, label, article, exclude_id=None):
+    if not label:
+        raise ValidationError({"label": ["Libellé obligatoire."]})
+    if list_code == ListValue.List.VARIETE:
+        if article is None:
+            raise ValidationError({"article": ["Une variété appartient à un article (ex. la mangue fraîche)."]})
+        if article.article_type == Article.Type.EMBALLAGE:
+            raise ValidationError({"article": ["Pas de variété pour un emballage."]})
+    elif article is not None:
+        raise ValidationError({"article": ["Seule une variété se rattache à un article."]})
+    qs = ListValue.objects.filter(list_code=list_code, article=article, label__iexact=label)
+    if exclude_id:
+        qs = qs.exclude(pk=exclude_id)
+    if qs.exists():
+        raise ValidationError({"label": [f"« {label} » existe déjà dans cette liste."]})
+
+
+@transaction.atomic
+def create_list_value(*, tenant_id, user, list_code, label, article=None, is_active=True):
+    label = " ".join(label.split())
+    _check_list_value(list_code=list_code, label=label, article=article)
+    value = ListValue.objects.create(tenant_id=tenant_id, list_code=list_code, label=label, article=article,
+                                     is_active=is_active)
+    record_audit(tenant_id=tenant_id, user=user, action="create", entity=value, new_values=list_value_snapshot(value))
+    publish_event(tenant_id=tenant_id, event_type="list_value.created", payload={"list_value_id": str(value.id)})
+    return value
+
+
+@transaction.atomic
+def update_list_value(*, tenant_id, user, value, **changes):
+    """Renomme ou desactive une valeur. La liste et l'article ne changent pas : les lots deja recus la gardent."""
+    old = list_value_snapshot(value)
+    if "label" in changes:
+        value.label = " ".join(changes["label"].split())
+    if "is_active" in changes:
+        value.is_active = changes["is_active"]
+    _check_list_value(list_code=value.list_code, label=value.label, article=value.article, exclude_id=value.pk)
+    value.save()
+    new = list_value_snapshot(value)
+    if new != old:
+        record_audit(tenant_id=tenant_id, user=user, action="update", entity=value, old_values=old, new_values=new)
+        publish_event(tenant_id=tenant_id, event_type="list_value.updated", payload={"list_value_id": str(value.id)})
+    return value

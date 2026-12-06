@@ -47,6 +47,11 @@ class Lot(TenantModel):
     )
     # Site (usine) ou se trouve le lot. Vide quand l'entreprise n'a declare aucun site.
     site = models.ForeignKey("tenants.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="lots")
+    # Reception (fiche papier du pilote, 05/12/2026). Recopies sur un lot cree par transfert partiel.
+    variety = models.ForeignKey("catalog.ListValue", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    harvest_date = models.DateField("date de récolte", null=True, blank=True)
+    truck_plate = models.CharField("plaque du camion", max_length=20, blank=True)
+    carrier = models.ForeignKey("catalog.ListValue", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
 
     class Meta:
         verbose_name = "lot"
@@ -63,6 +68,32 @@ class Lot(TenantModel):
 
     def __str__(self):
         return self.code
+
+
+class ReceptionPallet(TenantModel):
+    """Pesee d'une palette a la reception (fiche papier du pilote). INSERTION SEULE.
+
+    La quantite du lot = somme des poids de fruits moins somme des dechets, en kg.
+    """
+
+    lot = models.ForeignKey(Lot, on_delete=models.PROTECT, related_name="pallets")
+    number = models.PositiveSmallIntegerField("n° de palette")
+    crate_count = models.PositiveIntegerField("nombre de caisses")
+    pallet_tare_kg = models.DecimalField("poids de la palette vide (kg)", max_digits=10, decimal_places=3)
+    fruit_weight_kg = models.DecimalField("poids des fruits (kg)", max_digits=12, decimal_places=3)
+    waste_kg = models.DecimalField("déchets (kg)", max_digits=12, decimal_places=3, default=0)
+
+    class Meta:
+        verbose_name = "palette pesée à la réception"
+        ordering = ["number"]
+        constraints = [
+            models.UniqueConstraint(fields=["lot", "number"], name="pallet_unique_number_per_lot"),
+            models.CheckConstraint(condition=Q(crate_count__gt=0), name="pallet_crates_positive"),
+            models.CheckConstraint(condition=Q(pallet_tare_kg__gte=0), name="pallet_tare_not_negative"),
+            models.CheckConstraint(condition=Q(fruit_weight_kg__gt=0), name="pallet_fruit_positive"),
+            models.CheckConstraint(condition=Q(waste_kg__gte=0) & Q(waste_kg__lte=F("fruit_weight_kg")),
+                                   name="pallet_waste_within_fruit"),
+        ]
 
 
 class Movement(TenantModel):
@@ -207,6 +238,9 @@ class QualityCheck(TenantModel):
     lot = models.ForeignKey(Lot, on_delete=models.PROTECT, related_name="quality_checks")
     checks = models.JSONField("critères", help_text="{code_critère: \"ok\" | \"nok\"}")
     moisture_pct = models.DecimalField("humidité mesurée (%)", max_digits=5, decimal_places=2, null=True, blank=True)
+    # Mesures du pilote (reponses du 05/12/2026). Hors specification de l'article : critere non conforme.
+    aw = models.DecimalField("activité de l'eau (aw)", max_digits=4, decimal_places=3, null=True, blank=True)
+    ph = models.DecimalField("pH", max_digits=4, decimal_places=2, null=True, blank=True)
     result = models.CharField("résultat", max_length=20, choices=Result.choices)
     comment = models.TextField("précision", blank=True)
     checked_at = models.DateTimeField("date du contrôle")
@@ -258,3 +292,27 @@ class FefoDeviation(TenantModel):
 
     class Meta:
         verbose_name = "écart au FEFO"
+
+
+class Downgrade(TenantModel):
+    """Declassement : une partie d'un lot (morceaux non conformes) devient un autre produit. INSERTION SEULE.
+
+    Reponse du pilote (05/12/2026) : les morceaux declasses deviennent un autre produit. Le nouveau lot est enfant
+    du lot d'origine (genealogie et rappel suivis), avec une consommation sur l'origine et une production sur le
+    nouveau lot.
+    """
+
+    source_lot = models.ForeignKey(Lot, on_delete=models.PROTECT, related_name="downgrades_out")
+    lot = models.OneToOneField(Lot, on_delete=models.PROTECT, related_name="downgrade_origin")
+    quantity = models.DecimalField("quantité déclassée (unité de base)", max_digits=18, decimal_places=3)
+    reason_code = models.CharField("motif (code)", max_length=40)
+    comment = models.TextField("précision", blank=True)
+    occurred_at = models.DateTimeField("date réelle")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+")
+    late_reason_code = models.CharField("motif de saisie tardive (code)", max_length=40, blank=True)
+    late_comment = models.TextField("précision sur la saisie tardive", blank=True)
+
+    class Meta:
+        verbose_name = "déclassement"
+        constraints = [models.CheckConstraint(condition=Q(quantity__gt=0), name="downgrade_quantity_positive")]
+        indexes = [models.Index(fields=["tenant", "occurred_at"])]

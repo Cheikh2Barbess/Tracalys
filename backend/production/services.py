@@ -20,6 +20,7 @@ from lots import services as lots
 from lots.models import Lot, LotLink, Movement
 from production import reasons
 from production.models import (
+    DryerTrolley,
     Equipment,
     LineStop,
     PipelineSetting,
@@ -113,15 +114,18 @@ def _run_values(run):
         "waste_quantity": str(run.waste_quantity), "waste_code": run.waste_code,
         "started_at": run.started_at.isoformat(), "ended_at": run.ended_at.isoformat(),
         "late_reason_code": run.late_reason_code, "shift_code": run.shift_code,
+        "returned_to_ripening": {str(i.lot_id): str(i.returned_quantity) for i in run.inputs.all() if i.returned_quantity},
     }
 
 
 @transaction.atomic
 def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantity, output_unit=None, equipment=None,
                 site=None, started_at=None, ended_at=None, waste_quantity=None, waste_code="", waste_comment="",
-                date_type="", expiry_date=None, late_reason_code="", late_comment="", shift=""):
+                date_type="", expiry_date=None, late_reason_code="", late_comment="", shift="", returns=None):
     """Declare une etape. `inputs` = liste de (lot, quantite en unite de base du lot). `shift` : code du poste,
-    vide = le poste actif qui contient le debut."""
+    vide = le poste actif qui contient le debut. `returns` = {lot_id: quantite remise en stock de murissement}
+    (sortie du lot avec le reste, pas assez mure : elle reste dans le lot, seule la quantite consommee sort)."""
+    returns = {k: v for k, v in (returns or {}).items() if v}
     errors = {}
     if step not in ProductionRun.Step.values:
         errors["step"] = ["Choisissez une étape de la liste."]
@@ -140,6 +144,15 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
     lot_ids = [lot.id for lot, _ in inputs]
     if len(set(lot_ids)) != len(lot_ids):
         errors["inputs"] = ["Un même lot apparaît deux fois : regroupez les quantités."]
+    if returns:
+        from production.pipeline import module_active
+
+        if not module_active("retour_murissement"):
+            errors["inputs"] = ["« Retour en stock de mûrissement » est désactivé pour votre entreprise (écran Pipeline)."]
+        elif any(v < 0 or v != v.quantize(lots.THOUSANDTH) for v in returns.values()):
+            errors["inputs"] = ["Retour en mûrissement : quantité positive, 3 décimales au maximum."]
+        elif set(returns) - set(lot_ids):
+            errors["inputs"] = ["Un retour en mûrissement porte sur un lot consommé par cette déclaration."]
     if not errors:
         errors = _route_errors(step, inputs, output_article)
     if errors:
@@ -209,12 +222,24 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
         late_reason_code=late_reason_code, late_comment=late_comment, shift_code=shift,
     )
     for lot, qty in locked:
+        returned = returns.get(lot.id, Decimal("0"))
+        reason = ""
+        if returned:
+            balance = lots.selectors.lot_balance(lot.id)
+            if qty + returned > balance:
+                raise ValidationError({"inputs": [
+                    f"Lot {lot.code} : consommé ({qty}) plus retour en mûrissement ({returned}) dépassent le stock "
+                    f"({balance})."
+                ]})
+            unit = lot.article.get_base_unit_display()
+            reason = f"Sortie de {qty + returned} {unit}, dont {returned} {unit} remis en stock de mûrissement"
         movement = lots.record_exit(
             tenant_id=tenant_id, user=user, lot_id=lot.id, movement_type=Movement.Type.CONSOMMATION, quantity=qty,
             occurred_at=started_at, late_reason_code=late_reason_code, late_comment=late_comment,
-            fefo_exclude={l.id for l, _ in locked},
+            fefo_exclude={l.id for l, _ in locked}, reason=reason,
         )
-        ProductionInput.objects.create(tenant_id=tenant_id, run=run, lot=lot, quantity=qty, movement=movement)
+        ProductionInput.objects.create(tenant_id=tenant_id, run=run, lot=lot, quantity=qty, movement=movement,
+                                       returned_quantity=returned)
         lots.link_lots(tenant_id=tenant_id, user=user, parent=lot, child=output_lot)
 
     record_audit(tenant_id=tenant_id, user=user, action="create", entity=run, new_values=_run_values(run))
@@ -790,3 +815,127 @@ def acknowledge_handover(*, tenant_id, user, handover_id):
     publish_event(tenant_id=tenant_id, event_type="production.handover_acknowledged",
                   payload={"handover_id": str(handover.id)})
     return ack
+
+
+# Fiche four (chariots) ------------------------------------------------------------------------------
+
+
+def _trolley_values(t):
+    return {
+        "equipment_id": str(t.equipment_id), "lot_id": str(t.lot_id), "trolley_code": t.trolley_code,
+        "tray_count": t.tray_count, "loaded_at": t.loaded_at.isoformat(), "temp_in_c": str(t.temp_in_c),
+        "rh_in_pct": str(t.rh_in_pct), "unloaded_at": t.unloaded_at.isoformat() if t.unloaded_at else None,
+        "temp_out_c": str(t.temp_out_c) if t.temp_out_c is not None else None,
+        "rh_out_pct": str(t.rh_out_pct) if t.rh_out_pct is not None else None,
+        "late_reason_code": t.late_reason_code,
+    }
+
+
+def _check_readings(temp, rh, suffix):
+    errors = {}
+    if temp is None or not (Decimal("-10") <= temp <= Decimal("150")):
+        errors[f"temp_{suffix}_c"] = ["Température entre -10 et 150 °C."]
+    if rh is None or not (Decimal("0") <= rh <= Decimal("100")):
+        errors[f"rh_{suffix}_pct"] = ["Humidité relative entre 0 et 100 %."]
+    if errors:
+        raise ValidationError(errors)
+
+
+@transaction.atomic
+def load_trolley(*, tenant_id, user, equipment, lot, trolley_code, tray_count, temp_in_c, rh_in_pct, loaded_at=None,
+                 late_reason_code="", late_comment=""):
+    """Entree d'un chariot dans un four. Jamais deux fruits dans un meme four en meme temps (reponse du pilote)."""
+    from production.pipeline import require_module
+
+    require_module("releves_sechoir")
+    code = " ".join((trolley_code or "").upper().split())
+    errors = {}
+    if not code:
+        errors["trolley_code"] = ["Code du chariot obligatoire."]
+    if not tray_count or tray_count <= 0:
+        errors["tray_count"] = ["Nombre de claies : au moins 1."]
+    if equipment.equipment_type != Equipment.Type.SECHOIR:
+        errors["equipment"] = ["Choisissez un four ou séchoir."]
+    elif not equipment.is_active:
+        errors["equipment"] = ["Ce four est désactivé."]
+    elif user.site_id and equipment.site_id != user.site_id:
+        errors["equipment"] = ["Ce four n'est pas sur votre site."]
+    if lot.article.article_type == Article.Type.EMBALLAGE:
+        errors["lot"] = ["Un emballage ne passe pas au four."]
+    elif lot.status != Lot.Status.DISPONIBLE:
+        errors["lot"] = [f"Le lot {lot.code} est {lot.get_status_display().lower()}."]
+    elif equipment.site_id and lot.site_id and lot.site_id != equipment.site_id:
+        errors["lot"] = [f"Le lot {lot.code} n'est pas sur le site de ce four."]
+    if errors:
+        raise ValidationError(errors)
+    _check_readings(temp_in_c, rh_in_pct, "in")
+    loaded_at, late_reason_code, late_comment = lots.check_entry_time(loaded_at, late_reason_code, late_comment,
+                                                                      field="loaded_at")
+    # Verrou sur le four : deux entrees simultanees ne contournent pas la regle « un seul fruit ».
+    Equipment.objects.select_for_update().filter(pk=equipment.pk).first()
+    inside = DryerTrolley.objects.filter(equipment=equipment, unloaded_at__isnull=True, cancelled_at__isnull=True)
+    other = inside.exclude(lot__article_id=lot.article_id).select_related("lot__article").first()
+    if other is not None:
+        raise ValidationError({"lot": [
+            f"Le four {equipment.code} contient déjà {other.lot.article.name} (chariot {other.trolley_code}) : "
+            "pas de mélange de fruits dans une charge. Sortez d'abord ce chariot."
+        ]})
+    if inside.filter(trolley_code=code).exists():
+        raise ValidationError({"trolley_code": [f"Le chariot {code} est déjà dans le four {equipment.code}."]})
+    trolley = DryerTrolley.objects.create(
+        tenant_id=tenant_id, equipment=equipment, site=equipment.site or lot.site, lot=lot, trolley_code=code,
+        tray_count=tray_count, loaded_at=loaded_at, temp_in_c=temp_in_c, rh_in_pct=rh_in_pct, user=user,
+        late_reason_code=late_reason_code, late_comment=late_comment,
+    )
+    record_audit(tenant_id=tenant_id, user=user, action="create", entity=trolley, new_values=_trolley_values(trolley))
+    publish_event(tenant_id=tenant_id, event_type="production.trolley_loaded", payload={
+        "trolley_id": str(trolley.id), "equipment_id": str(equipment.id), "lot_id": str(lot.id)})
+    return trolley
+
+
+def _open_trolley(trolley_id):
+    trolley = DryerTrolley.objects.select_for_update().filter(pk=trolley_id).first()
+    if trolley is None:
+        raise NotFound("Chariot introuvable.")
+    if trolley.cancelled_at is not None:
+        raise ValidationError({"trolley": ["Ce chariot est annulé."]})
+    return trolley
+
+
+@transaction.atomic
+def unload_trolley(*, tenant_id, user, trolley_id, temp_out_c, rh_out_pct, unloaded_at=None):
+    """Sortie d'un chariot (une seule fois), avec les releves de sortie."""
+    trolley = _open_trolley(trolley_id)
+    if trolley.unloaded_at is not None:
+        raise ValidationError({"trolley": [f"Le chariot {trolley.trolley_code} est déjà sorti."]})
+    _check_readings(temp_out_c, rh_out_pct, "out")
+    unloaded_at = unloaded_at or timezone.now()
+    _check_not_future(unloaded_at, "unloaded_at")
+    if unloaded_at < trolley.loaded_at:
+        raise ValidationError({"unloaded_at": ["La sortie doit être après l'entrée."]})
+    old = _trolley_values(trolley)
+    trolley.unloaded_at, trolley.unloaded_by = unloaded_at, user
+    trolley.temp_out_c, trolley.rh_out_pct = temp_out_c, rh_out_pct
+    trolley.save(update_fields=["unloaded_at", "unloaded_by", "temp_out_c", "rh_out_pct", "updated_at"])
+    record_audit(tenant_id=tenant_id, user=user, action="update", entity=trolley, old_values=old,
+                 new_values=_trolley_values(trolley))
+    publish_event(tenant_id=tenant_id, event_type="production.trolley_unloaded", payload={
+        "trolley_id": str(trolley.id), "equipment_id": str(trolley.equipment_id), "lot_id": str(trolley.lot_id)})
+    return trolley
+
+
+@transaction.atomic
+def cancel_trolley(*, tenant_id, user, trolley_id, reason_code, comment=""):
+    """Annule un chariot saisi par erreur. La ligne reste, marquee annulee."""
+    reason_code, comment = lot_reasons.check(reasons.TROLLEY_CANCEL, reason_code, comment)
+    trolley = _open_trolley(trolley_id)
+    old = _trolley_values(trolley)
+    trolley.cancelled_at, trolley.cancelled_by = timezone.now(), user
+    trolley.cancel_reason_code, trolley.cancel_comment = reason_code, comment
+    trolley.save(update_fields=["cancelled_at", "cancelled_by", "cancel_reason_code", "cancel_comment", "updated_at"])
+    record_audit(tenant_id=tenant_id, user=user, action="cancel", entity=trolley, old_values=old,
+                 new_values={**_trolley_values(trolley),
+                             "reason": lot_reasons.text(reasons.TROLLEY_CANCEL, reason_code, comment)})
+    publish_event(tenant_id=tenant_id, event_type="production.trolley_cancelled",
+                  payload={"trolley_id": str(trolley.id), "reason_code": reason_code})
+    return trolley

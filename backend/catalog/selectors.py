@@ -4,7 +4,7 @@ from django.db.models import Count, Exists, Min, OuterRef, Prefetch, Q
 from django.db.models.functions import Lower
 from django.http import Http404
 
-from catalog.models import Allergen, Article, ArticleAllergen, Parcel, Partner, UnitConversion
+from catalog.models import Allergen, Article, ArticleAllergen, ListValue, Parcel, Partner, UnitConversion
 
 # Liste d'allergenes utilisee en phase 1 pour toutes les entreprises.
 DEFAULT_REGULATION = "UE_1169_2011"
@@ -130,3 +130,21 @@ def parcel_or_404(*, parcel_id):
     if parcel is None:
         raise Http404
     return parcel
+
+
+def list_values(*, list_code=None, article_id=None, active=None):
+    qs = ListValue.objects.select_related("article").order_by("list_code", "article__code", "label")
+    if list_code:
+        qs = qs.filter(list_code=list_code)
+    if article_id:
+        qs = qs.filter(article_id=article_id)
+    if active is not None:
+        qs = qs.filter(is_active=active)
+    return qs
+
+
+def list_value_or_404(*, value_id):
+    value = list_values().filter(pk=value_id).first()
+    if value is None:
+        raise Http404
+    return value

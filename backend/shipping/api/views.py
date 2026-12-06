@@ -61,6 +61,24 @@ class ShipmentDetailView(TenantAPIView):
         return Response(ShipmentSerializer(shipment).data)
 
 
+class ShipmentTraceSheetView(TenantAPIView):
+    """Fiche de tracabilite par lot pour le client (a imprimer en PDF). ?producers=1 : nom des producteurs."""
+
+    permission_classes = [IsAuthenticated, ShippingPermission]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request, pk):
+        from production.pipeline import require_module
+
+        require_module("fiche_client")
+        shipment = selectors.shipment_or_404(shipment_id=pk)
+        check_user_site(request.user, shipment.site_id)
+        with_producers = request.query_params.get("producers") in ("1", "true")
+        sheet = selectors.trace_sheet(shipment=shipment, with_producers=with_producers)
+        sheet["company_name"] = request.user.tenant.name
+        return Response(sheet)
+
+
 class ShipmentOptionsView(TenantAPIView):
     """Listes de l'ecran d'expedition : clients, sites, lots expediables (avec leur dernier controle qualite)."""
 

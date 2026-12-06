@@ -4,15 +4,29 @@ from rest_framework import serializers
 
 from catalog.models import OrganicStatus
 from lots import reasons, services
-from lots.models import ApprovalRequest, Lot, Movement, QualityCheck
+from lots.models import ApprovalRequest, Lot, Movement, QualityCheck, ReceptionPallet
+
+
+class ReceptionPalletInputSerializer(serializers.Serializer):
+    crate_count = serializers.IntegerField(min_value=1)
+    pallet_tare_kg = serializers.DecimalField(max_digits=10, decimal_places=3, min_value=0)
+    fruit_weight_kg = serializers.DecimalField(max_digits=12, decimal_places=3)
+    waste_kg = serializers.DecimalField(max_digits=12, decimal_places=3, required=False, default=0, min_value=0)
 
 
 class ReceptionSerializer(serializers.Serializer):
     article = serializers.UUIDField()
     supplier = serializers.UUIDField()
     supplier_lot_code = serializers.CharField(max_length=100, allow_blank=True, required=False, default="")
-    quantity = serializers.DecimalField(max_digits=15, decimal_places=3)
-    unit = serializers.CharField(max_length=30, help_text="Unité de base (kg, l, unite) ou conditionnement (sac...)")
+    quantity = serializers.DecimalField(max_digits=15, decimal_places=3, required=False, allow_null=True,
+                                        help_text="Vide avec la pesée par palette : calculée (fruits moins déchets).")
+    unit = serializers.CharField(max_length=30, required=False, allow_blank=True, default="",
+                                 help_text="Unité de base (kg, l, unite) ou conditionnement (sac...)")
+    variety = serializers.UUIDField(required=False, allow_null=True, help_text="Variété de l'article (liste de choix).")
+    harvest_date = serializers.DateField(required=False, allow_null=True)
+    truck_plate = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+    carrier = serializers.UUIDField(required=False, allow_null=True, help_text="Transporteur (liste de choix).")
+    pallets = ReceptionPalletInputSerializer(many=True, required=False, default=list)
     date_type = serializers.ChoiceField(choices=Lot.DateType.choices, required=False, allow_blank=True)
     expiry_date = serializers.DateField(required=False, allow_null=True)
     temperature_c = serializers.DecimalField(max_digits=5, decimal_places=1, required=False, allow_null=True)
@@ -40,6 +54,11 @@ class ConversionOptionSerializer(serializers.Serializer):
     factor = serializers.DecimalField(max_digits=18, decimal_places=6)
 
 
+class ReceptionVarietySerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    label = serializers.CharField()
+
+
 class ReceptionArticleSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     code = serializers.CharField()
@@ -49,6 +68,7 @@ class ReceptionArticleSerializer(serializers.Serializer):
     storage = serializers.CharField()
     shelf_life_days = serializers.IntegerField(allow_null=True)
     conversions = ConversionOptionSerializer(many=True, source="conversions.all")
+    varieties = ReceptionVarietySerializer(many=True, source="active_varieties", default=list)
 
 
 class ReceptionParcelSerializer(serializers.Serializer):
@@ -77,6 +97,13 @@ class ReceptionRowSerializer(serializers.Serializer):
     supplier_lot_code = serializers.CharField(source="lot.supplier_lot_code")
     organic_status = serializers.CharField(source="lot.organic_status")
     parcel_code = serializers.CharField(source="lot.parcel.code", default=None)
+    variety_name = serializers.CharField(source="lot.variety.label", default=None)
+    harvest_date = serializers.DateField(source="lot.harvest_date", default=None)
+    truck_plate = serializers.CharField(source="lot.truck_plate")
+    carrier_name = serializers.CharField(source="lot.carrier.label", default=None)
+    pallet_count = serializers.IntegerField(default=0)
+    crate_count = serializers.IntegerField(default=None)
+    waste_kg = serializers.DecimalField(max_digits=18, decimal_places=3, default=None)
     quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
     block_reason = serializers.CharField(source="lot.block_reason")
     occurred_at = serializers.DateTimeField()
@@ -121,6 +148,8 @@ class LotSerializer(serializers.ModelSerializer):
     parcel_code = serializers.CharField(source="parcel.code", default=None, read_only=True)
     parcel_locality = serializers.CharField(source="parcel.locality", default=None, read_only=True)
     site_name = serializers.CharField(source="site.name", default=None, read_only=True)
+    variety_name = serializers.CharField(source="variety.label", default=None, read_only=True)
+    carrier_name = serializers.CharField(source="carrier.label", default=None, read_only=True)
     balance = serializers.DecimalField(max_digits=18, decimal_places=3, read_only=True)
     depleted = serializers.SerializerMethodField()
     expired = serializers.SerializerMethodField()
@@ -132,6 +161,7 @@ class LotSerializer(serializers.ModelSerializer):
             "supplier_lot_code", "date_type", "expiry_date", "production_date", "status", "block_code", "block_reason",
             "balance", "depleted", "expired", "reception_temperature_c", "reception_visual_ok", "created_at",
             "organic_status", "parcel", "parcel_code", "parcel_locality", "site", "site_name", "article_type",
+            "variety", "variety_name", "harvest_date", "truck_plate", "carrier", "carrier_name",
         ]
 
     def get_depleted(self, obj):
@@ -146,13 +176,17 @@ class QualityCheckSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = QualityCheck
-        fields = ["id", "lot", "checks", "moisture_pct", "result", "comment", "checked_at", "created_at", "username"]
+        fields = ["id", "lot", "checks", "moisture_pct", "aw", "ph", "result", "comment", "checked_at", "created_at",
+                  "username"]
 
 
 class QualityCheckCreateSerializer(serializers.Serializer):
     checks = serializers.DictField(child=serializers.ChoiceField(choices=["ok", "nok"]),
                                    help_text="{code_critère: ok | nok}. Voir lots/quality-checks/options/.")
     moisture_pct = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+    aw = serializers.DecimalField(max_digits=4, decimal_places=3, required=False, allow_null=True,
+                                  help_text="Activité de l'eau, entre 0 et 1 (option aw, pH et dureté).")
+    ph = serializers.DecimalField(max_digits=4, decimal_places=2, required=False, allow_null=True)
     comment = serializers.CharField(required=False, allow_blank=True, default="")
     checked_at = serializers.DateTimeField(required=False, allow_null=True)
     late_reason_code = serializers.ChoiceField(choices=list(reasons.LATE_ENTRY), required=False, allow_blank=True,
@@ -160,12 +194,19 @@ class QualityCheckCreateSerializer(serializers.Serializer):
     late_comment = serializers.CharField(required=False, allow_blank=True, default="")
 
 
+class ReceptionPalletSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ReceptionPallet
+        fields = ["number", "crate_count", "pallet_tare_kg", "fruit_weight_kg", "waste_kg"]
+
+
 class LotDetailSerializer(LotSerializer):
     movements = serializers.SerializerMethodField()
     quality_checks = serializers.SerializerMethodField()
+    pallets = ReceptionPalletSerializer(many=True, read_only=True)
 
     class Meta(LotSerializer.Meta):
-        fields = LotSerializer.Meta.fields + ["movements", "quality_checks"]
+        fields = LotSerializer.Meta.fields + ["movements", "quality_checks", "pallets"]
 
     def get_quality_checks(self, obj):
         return QualityCheckSerializer(obj.quality_checks.select_related("user").order_by("-checked_at"), many=True).data
@@ -325,3 +366,38 @@ class TransferSerializer(serializers.Serializer):
 
     def get_late_reason_label(self, t):
         return reasons.text(reasons.LATE_ENTRY, t.late_reason_code, t.late_comment) if t.late_reason_code else ""
+
+
+class DowngradeCreateSerializer(serializers.Serializer):
+    target_article = serializers.UUIDField(help_text="Produit déclassé (semi-fini ou fini, même unité que le lot).")
+    quantity = serializers.DecimalField(max_digits=15, decimal_places=3, help_text="Unité de base du lot.")
+    reason_code = serializers.ChoiceField(choices=list(reasons.DOWNGRADE))
+    comment = serializers.CharField(required=False, allow_blank=True, default="", help_text="Obligatoire pour « autre ».")
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+    late_reason_code = serializers.ChoiceField(choices=list(reasons.LATE_ENTRY), required=False, allow_blank=True,
+                                               default="")
+    late_comment = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class DowngradeSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    source_lot_id = serializers.UUIDField()
+    source_lot_code = serializers.CharField(source="source_lot.code")
+    source_article_name = serializers.CharField(source="source_lot.article.name")
+    lot_id = serializers.UUIDField()
+    lot_code = serializers.CharField(source="lot.code")
+    article_name = serializers.CharField(source="lot.article.name")
+    base_unit = serializers.CharField(source="lot.article.base_unit")
+    organic_status = serializers.CharField(source="lot.organic_status")
+    quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
+    reason_code = serializers.CharField()
+    reason = serializers.SerializerMethodField()
+    occurred_at = serializers.DateTimeField()
+    username = serializers.CharField(source="user.username", default=None)
+    late = serializers.SerializerMethodField()
+
+    def get_reason(self, obj):
+        return reasons.text(reasons.DOWNGRADE, obj.reason_code, obj.comment)
+
+    def get_late(self, obj):
+        return bool(obj.late_reason_code)

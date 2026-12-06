@@ -97,6 +97,10 @@ class ProductionInput(TenantModel):
     run = models.ForeignKey(ProductionRun, on_delete=models.PROTECT, related_name="inputs")
     lot = models.ForeignKey("lots.Lot", on_delete=models.PROTECT, related_name="production_uses")
     quantity = models.DecimalField("quantité consommée (unité de base)", max_digits=18, decimal_places=3)
+    # Fruits sortis du lot puis remis en stock de murissement (pas assez murs). Ils restent dans le lot : seule
+    # `quantity` est consommee. Fiche matiere premiere du pilote, colonne « retour stock mûr ».
+    returned_quantity = models.DecimalField("retour en stock de mûrissement", max_digits=18, decimal_places=3,
+                                            default=0)
     movement = models.OneToOneField("lots.Movement", on_delete=models.PROTECT, related_name="production_input")
 
     class Meta:
@@ -104,6 +108,7 @@ class ProductionInput(TenantModel):
         constraints = [
             models.UniqueConstraint(fields=["run", "lot"], name="run_input_unique_lot"),
             models.CheckConstraint(condition=Q(quantity__gt=0), name="run_input_positive"),
+            models.CheckConstraint(condition=Q(returned_quantity__gte=0), name="run_input_returned_not_negative"),
         ]
 
 
@@ -278,3 +283,56 @@ class HandoverAck(TenantModel):
 
     class Meta:
         verbose_name = "prise de connaissance d'une passation"
+
+
+class DryerTrolley(TenantModel):
+    """Fiche four : un chariot de claies entre dans un four (sechoir) puis en sort. Fiche papier du pilote.
+
+    Entree : lot charge, nombre de claies, temperature et humidite relative de l'air. Sortie : memes releves.
+    Un four ne melange jamais deux fruits dans une meme charge : tant qu'un chariot est dedans, seul le meme article
+    peut entrer. Pas d'effacement : une erreur s'annule avec un motif (la ligne reste, comme un arret de ligne).
+    """
+
+    equipment = models.ForeignKey(Equipment, on_delete=models.PROTECT, related_name="trolleys")
+    site = models.ForeignKey("tenants.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    lot = models.ForeignKey("lots.Lot", on_delete=models.PROTECT, related_name="dryer_trolleys")
+    trolley_code = models.CharField("code du chariot", max_length=20)
+    tray_count = models.PositiveSmallIntegerField("nombre de claies")
+    loaded_at = models.DateTimeField("entrée")
+    temp_in_c = models.DecimalField("température à l'entrée (°C)", max_digits=5, decimal_places=1)
+    rh_in_pct = models.DecimalField("humidité relative à l'entrée (%)", max_digits=4, decimal_places=1)
+    unloaded_at = models.DateTimeField("sortie", null=True, blank=True)
+    temp_out_c = models.DecimalField("température à la sortie (°C)", max_digits=5, decimal_places=1, null=True,
+                                     blank=True)
+    rh_out_pct = models.DecimalField("humidité relative à la sortie (%)", max_digits=4, decimal_places=1, null=True,
+                                     blank=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+")
+    unloaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name="+")
+    late_reason_code = models.CharField("motif de saisie tardive (code)", max_length=40, blank=True)
+    late_comment = models.TextField("précision sur la saisie tardive", blank=True)
+    cancelled_at = models.DateTimeField("annulé le", null=True, blank=True)
+    cancelled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                     related_name="+")
+    cancel_reason_code = models.CharField("motif d'annulation (code)", max_length=40, blank=True)
+    cancel_comment = models.TextField("précision sur l'annulation", blank=True)
+
+    class Meta:
+        verbose_name = "chariot de la fiche four"
+        constraints = [
+            models.CheckConstraint(condition=Q(tray_count__gt=0), name="trolley_trays_positive"),
+            models.CheckConstraint(condition=Q(rh_in_pct__gte=0) & Q(rh_in_pct__lte=100), name="trolley_rh_in_range"),
+            models.CheckConstraint(
+                condition=Q(rh_out_pct__isnull=True) | (Q(rh_out_pct__gte=0) & Q(rh_out_pct__lte=100)),
+                name="trolley_rh_out_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(unloaded_at__isnull=True) | Q(unloaded_at__gte=models.F("loaded_at")),
+                name="trolley_out_after_in",
+            ),
+            models.CheckConstraint(
+                condition=Q(unloaded_at__isnull=True) | (Q(temp_out_c__isnull=False) & Q(rh_out_pct__isnull=False)),
+                name="trolley_out_has_readings",
+            ),
+        ]
+        indexes = [models.Index(fields=["tenant", "loaded_at"]), models.Index(fields=["tenant", "equipment"])]

@@ -130,7 +130,7 @@ def pipeline():
             step = production[item["code"]]
             row.update(label=step["label"], is_active=step["is_active"], locked=False)
         elif item["kind"] == Kind.MODULE:
-            row.update(label=item["label"], is_active=modules.get(item["code"], True), locked=False)
+            row.update(label=item["label"], is_active=modules.get(item["code"], item.get("default", True)), locked=False)
         else:
             row.update(label=item["label"], is_active=item["kind"] == Kind.OBLIGATOIRE, locked=True)
         blocks[item["block"]]["steps"].append(row)

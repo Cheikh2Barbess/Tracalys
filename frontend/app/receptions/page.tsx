@@ -22,6 +22,7 @@ type Article = {
   storage: string;
   shelf_life_days: number | null;
   conversions: Conversion[];
+  varieties: { id: string; label: string }[];
 };
 type Parcel = { id: string; code: string; locality: string; organic_status: string };
 type Supplier = { id: string; name: string; city: string; parcels: Parcel[] };
@@ -34,7 +35,12 @@ type Options = {
   late_reasons: Option[];
   organic_statuses: Option[];
   sites: Site[];
+  carriers: { id: string; label: string }[];
+  // Options de reception activables par client (ecran Pipeline).
+  options: { variete_recolte: boolean; parcelle_obligatoire: boolean; camion_transporteur: boolean; pesee_tare: boolean };
 };
+type Pallet = { crate_count: string; pallet_tare_kg: string; fruit_weight_kg: string; waste_kg: string };
+const EMPTY_PALLET: Pallet = { crate_count: "", pallet_tare_kg: "", fruit_weight_kg: "", waste_kg: "" };
 type Row = {
   movement_id: string;
   lot_id: string;
@@ -56,6 +62,13 @@ type Row = {
   organic_status: string;
   parcel_code: string | null;
   late: boolean;
+  variety_name: string | null;
+  harvest_date: string | null;
+  truck_plate: string;
+  carrier_name: string | null;
+  pallet_count: number;
+  crate_count: number | null;
+  waste_kg: string | null;
 };
 type CreatedLot = { code: string; status: string; balance: string; base_unit: string; block_reason: string };
 
@@ -75,6 +88,8 @@ function unitLabel(unit: string, quantity?: string | number | null): string {
 const fmt = (n: string | number) => Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 3 });
 const withUnit = (n: string | number, unit: string) => `${fmt(n)} ${unitLabel(unit, n)}`;
 const when = (d: string) => new Date(d).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+const num = (v: string) => Number(v.replace(",", ".").trim() || 0);
+const dec = (v: string) => v.replace(",", ".").trim();
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -121,7 +136,11 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
   const [visual, setVisual] = useState<"" | "ok" | "ko">("");
   const [supplierId, setSupplierId] = useState("");
   const [parcelId, setParcelId] = useState("");
+  const [varietyId, setVarietyId] = useState("");
+  const [byPallet, setByPallet] = useState(false);
+  const [pallets, setPallets] = useState<Pallet[]>([{ ...EMPTY_PALLET }]);
   const [error, setError] = useState<string | null>(null);
+  const opt = options.options;
   const [sending, setSending] = useState(false);
   const article = options.articles.find((a) => a.id === articleId);
   const needsDate = article !== undefined && article.article_type !== "emballage" && !article.shelf_life_days;
@@ -130,6 +149,13 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
   const parcels = supplier?.parcels || [];
   const parcel = parcels.find((p) => p.id === parcelId);
   const needsOrganic = article !== undefined && article.article_type !== "emballage";
+  const varieties = (opt.variete_recolte && needsOrganic && article?.varieties) || [];
+  const showHarvest = opt.variete_recolte && needsOrganic;
+  const canWeighPallets = opt.pesee_tare && article !== undefined && article.base_unit === "kg";
+  const usePallets = canWeighPallets && byPallet;
+  const palletTotal = pallets.reduce((sum, p) => sum + num(p.fruit_weight_kg) - num(p.waste_kg), 0);
+  const setPallet = (i: number, field: keyof Pallet, value: string) =>
+    setPallets((old) => old.map((p, j) => (j === i ? { ...p, [field]: value } : p)));
   const factor = article && unit && unit !== article.base_unit ? Number(article.conversions.find((c) => c.unit_name === unit)?.factor || 0) : 1;
   const qty = Number(quantity.replace(",", "."));
   const grouped = useMemo(() => {
@@ -140,6 +166,7 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
 
   function chooseArticle(id: string) {
     setArticleId(id);
+    setVarietyId("");
     setUnit(options.articles.find((a) => a.id === id)?.base_unit || "");
   }
 
@@ -153,10 +180,25 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
       article: articleId,
       supplier: supplierId,
       supplier_lot_code: text("supplier_lot_code"),
-      quantity: quantity.replace(",", ".").trim(),
-      unit,
       visual_ok: visual === "ok",
     };
+    if (usePallets) {
+      payload.pallets = pallets.map((p) => ({
+        crate_count: dec(p.crate_count),
+        pallet_tare_kg: dec(p.pallet_tare_kg),
+        fruit_weight_kg: dec(p.fruit_weight_kg),
+        waste_kg: dec(p.waste_kg) || "0",
+      }));
+    } else {
+      payload.quantity = dec(quantity);
+      payload.unit = unit;
+    }
+    if (varietyId) payload.variety = varietyId;
+    if (showHarvest && text("harvest_date")) payload.harvest_date = text("harvest_date");
+    if (opt.camion_transporteur) {
+      if (text("truck_plate")) payload.truck_plate = text("truck_plate");
+      if (text("carrier")) payload.carrier = text("carrier");
+    }
     if (text("expiry_date")) {
       payload.expiry_date = text("expiry_date");
       payload.date_type = text("date_type");
@@ -241,6 +283,64 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
       </label>
       {article && (
         <>
+          {canWeighPallets && (
+            <label>
+              <input type="checkbox" checked={byPallet} onChange={(e) => setByPallet(e.target.checked)} /> Pesée par palette (fiche de
+              réception)
+            </label>
+          )}
+          {usePallets ? (
+            <div style={{ display: "grid", gap: 6 }}>
+              <span>3. Palettes pesées</span>
+              <table>
+                <thead>
+                  <tr style={{ textAlign: "left" }}>
+                    <th>N°</th>
+                    <th>Caisses</th>
+                    <th>Palette vide (kg)</th>
+                    <th>Fruits (kg)</th>
+                    <th>Déchets (kg)</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pallets.map((p, i) => (
+                    <tr key={i}>
+                      <td>{i + 1}</td>
+                      <td>
+                        <input aria-label={`Caisses palette ${i + 1}`} value={p.crate_count} onChange={(e) => setPallet(i, "crate_count", e.target.value)} required inputMode="numeric" style={{ width: 60 }} />
+                      </td>
+                      <td>
+                        <input aria-label={`Palette vide ${i + 1}`} value={p.pallet_tare_kg} onChange={(e) => setPallet(i, "pallet_tare_kg", e.target.value)} required inputMode="decimal" style={{ width: 70 }} />
+                      </td>
+                      <td>
+                        <input aria-label={`Fruits palette ${i + 1}`} value={p.fruit_weight_kg} onChange={(e) => setPallet(i, "fruit_weight_kg", e.target.value)} required inputMode="decimal" style={{ width: 80 }} />
+                      </td>
+                      <td>
+                        <input aria-label={`Déchets palette ${i + 1}`} value={p.waste_kg} onChange={(e) => setPallet(i, "waste_kg", e.target.value)} inputMode="decimal" style={{ width: 70 }} />
+                      </td>
+                      <td>
+                        {pallets.length > 1 && (
+                          <button type="button" onClick={() => setPallets((old) => old.filter((_, j) => j !== i))}>
+                            Retirer
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <span style={row}>
+                <button type="button" onClick={() => setPallets((old) => [...old, { ...EMPTY_PALLET }])}>
+                  Ajouter une palette
+                </button>
+                <span style={{ color: "var(--muted)" }}>
+                  {pallets.length} palette{pallets.length > 1 ? "s" : ""}, {pallets.reduce((n, p) => n + num(p.crate_count), 0)} caisses, entrée en stock :{" "}
+                  <strong>{withUnit(palletTotal, "kg")}</strong> (fruits moins déchets)
+                </span>
+              </span>
+            </div>
+          ) : (
           <div style={row}>
             <label>
               3. Quantité <input value={quantity} onChange={(e) => setQuantity(e.target.value)} required inputMode="decimal" style={{ width: 90 }} />
@@ -259,13 +359,14 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
               </span>
             )}
           </div>
+          )}
           {needsOrganic && (
             <div style={row}>
               {parcels.length > 0 && (
                 <label>
                   Parcelle{" "}
-                  <select value={parcelId} onChange={(e) => setParcelId(e.target.value)}>
-                    <option value="">(pas de parcelle : choisir le statut bio)</option>
+                  <select value={parcelId} onChange={(e) => setParcelId(e.target.value)} required={opt.parcelle_obligatoire}>
+                    <option value="">{opt.parcelle_obligatoire ? "(choisir)" : "(pas de parcelle : choisir le statut bio)"}</option>
                     {parcels.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.code}
@@ -288,6 +389,48 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
                     </label>
                   ))}
                 </span>
+              )}
+            </div>
+          )}
+          {(varieties.length > 0 || showHarvest) && (
+            <div style={row}>
+              {varieties.length > 0 && (
+                <label>
+                  Variété{" "}
+                  <select value={varietyId} onChange={(e) => setVarietyId(e.target.value)} required>
+                    <option value="" disabled>
+                      (choisir)
+                    </option>
+                    {varieties.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Date de récolte <input type="date" name="harvest_date" required={varieties.length > 0} />
+              </label>
+            </div>
+          )}
+          {opt.camion_transporteur && (
+            <div style={row}>
+              <label>
+                Plaque du camion <input name="truck_plate" maxLength={20} style={{ width: 120, textTransform: "uppercase" }} />
+              </label>
+              {options.carriers.length > 0 && (
+                <label>
+                  Transporteur{" "}
+                  <select name="carrier" defaultValue="">
+                    <option value="">(aucun)</option>
+                    {options.carriers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
             </div>
           )}
@@ -391,6 +534,25 @@ function ReceptionRow({ row, reasons, onChanged }: { row: Row; reasons: Option[]
             <small>parcelle {row.parcel_code}</small>
           </>
         )}
+        {(row.variety_name || row.harvest_date) && (
+          <>
+            <br />
+            <small>
+              {row.variety_name}
+              {row.variety_name && row.harvest_date ? ", " : ""}
+              {row.harvest_date && `récolte du ${new Date(row.harvest_date).toLocaleDateString("fr-FR")}`}
+            </small>
+          </>
+        )}
+        {(row.truck_plate || row.carrier_name) && (
+          <>
+            <br />
+            <small>
+              camion {row.truck_plate}
+              {row.carrier_name ? ` (${row.carrier_name})` : ""}
+            </small>
+          </>
+        )}
         {row.supplier_lot_code && (
           <>
             <br />
@@ -398,7 +560,18 @@ function ReceptionRow({ row, reasons, onChanged }: { row: Row; reasons: Option[]
           </>
         )}
       </td>
-      <td className="num">{withUnit(row.quantity, row.base_unit)}</td>
+      <td className="num">
+        {withUnit(row.quantity, row.base_unit)}
+        {row.pallet_count > 0 && (
+          <>
+            <br />
+            <small>
+              {row.pallet_count} pal., {row.crate_count} caisses
+              {Number(row.waste_kg) > 0 ? `, déchets ${withUnit(row.waste_kg || 0, "kg")}` : ""}
+            </small>
+          </>
+        )}
+      </td>
       <td>
         <Person username={row.username} />
       </td>

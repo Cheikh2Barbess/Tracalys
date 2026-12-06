@@ -9,7 +9,7 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 from django.http import Http404
 
-from catalog.models import Article, Parcel, Partner
+from catalog.models import Article, ListValue, Parcel, Partner
 from core.sites import check_user_site, locked_site_id, on_user_site
 from lots.models import ApprovalRequest, Lot, LotLink, Movement
 from tenants.models import User
@@ -135,8 +135,17 @@ def approval_or_404(*, user, request_id):
 
 
 def reception_articles():
-    """Articles actifs, avec leurs conditionnements, pour la liste deroulante de l'ecran de reception."""
-    return Article.objects.filter(is_active=True).prefetch_related("conversions").order_by("article_type", "code")
+    """Articles actifs, avec leurs conditionnements et varietes, pour la liste deroulante de l'ecran de reception."""
+    varieties = ListValue.objects.filter(list_code=ListValue.List.VARIETE, is_active=True).order_by("label")
+    return (
+        Article.objects.filter(is_active=True)
+        .prefetch_related("conversions", Prefetch("list_values", queryset=varieties, to_attr="active_varieties"))
+        .order_by("article_type", "code")
+    )
+
+
+def reception_carriers():
+    return ListValue.objects.filter(list_code=ListValue.List.TRANSPORTEUR, is_active=True).order_by("label")
 
 
 def reception_suppliers():
@@ -161,8 +170,11 @@ def recent_receptions(*, user, limit=50):
     reversal = Movement.objects.filter(reverses=OuterRef("pk"))
     qs = (
         Movement.objects.filter(movement_type=Movement.Type.RECEPTION)
-        .select_related("lot__article", "lot__parcel", "partner", "user")
+        .select_related("lot__article", "lot__parcel", "lot__variety", "lot__carrier", "partner", "user")
         .annotate(
+            pallet_count=Count("lot__pallets"),
+            crate_count=Sum("lot__pallets__crate_count"),
+            waste_kg=Sum("lot__pallets__waste_kg"),
             other_movements=Coalesce(Subquery(others, output_field=IntegerField()), 0),
             reversed=Exists(reversal),
             reversal_reason=Subquery(reversal.values("reason")[:1]),

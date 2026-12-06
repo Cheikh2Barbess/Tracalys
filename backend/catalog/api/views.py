@@ -13,6 +13,8 @@ from catalog.api.serializers import (
     ArticleSerializer,
     CitySerializer,
     ImportFileSerializer,
+    ListValueFilterSerializer,
+    ListValueSerializer,
     ParcelFilterSerializer,
     ParcelSerializer,
     PartnerFilterSerializer,
@@ -20,7 +22,7 @@ from catalog.api.serializers import (
     UnitConversionSerializer,
 )
 from core.api import TenantAPIView
-from catalog.models import Partner
+from catalog.models import Article, Partner
 from tenants.permissions import ReferentialPermission
 
 
@@ -221,3 +223,39 @@ def _run_import(request, parse, save):
         )
     created = save(tenant_id=request.user.tenant_id, user=request.user, rows=rows)
     return Response({"created": len(created)}, status=status.HTTP_201_CREATED)
+
+
+class ListValueListView(ReferentialView):
+    """Listes de choix de l'entreprise : varietes (par article) et transporteurs."""
+
+    @extend_schema(parameters=[ListValueFilterSerializer], responses={200: ListValueSerializer(many=True)})
+    def get(self, request):
+        data = _filters(request, ListValueFilterSerializer)
+        qs = selectors.list_values(list_code=data.get("list_code"), article_id=data.get("article"),
+                                   active=data.get("active"))
+        return Response(ListValueSerializer(qs[:500], many=True).data)
+
+    @extend_schema(request=ListValueSerializer, responses={201: ListValueSerializer})
+    def post(self, request):
+        serializer = ListValueSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        article_id = data.pop("article_id", None)
+        article = None
+        if article_id:
+            article = Article.objects.filter(pk=article_id).first()
+            if article is None:
+                raise ValidationError({"article": ["Introuvable."]})
+        value = services.create_list_value(tenant_id=request.user.tenant_id, user=request.user, article=article, **data)
+        return Response(ListValueSerializer(value).data, status=status.HTTP_201_CREATED)
+
+
+class ListValueDetailView(ReferentialView):
+    @extend_schema(request=ListValueSerializer, responses={200: ListValueSerializer})
+    def patch(self, request, pk):
+        value = selectors.list_value_or_404(value_id=pk)
+        serializer = ListValueSerializer(value, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        changes = {k: v for k, v in serializer.validated_data.items() if k in ("label", "is_active")}
+        value = services.update_list_value(tenant_id=request.user.tenant_id, user=request.user, value=value, **changes)
+        return Response(ListValueSerializer(value).data)

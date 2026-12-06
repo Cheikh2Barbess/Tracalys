@@ -12,11 +12,13 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from audit.services import record_audit
-from catalog.models import Article, OrganicStatus
+from catalog.models import Article, ListValue, OrganicStatus
 from events.services import publish_event
 from lots import reasons, selectors
-from lots.models import ApprovalRequest, FefoDeviation, Lot, LotLink, LotTransfer, Movement, QualityCheck
-from production.pipeline import require_module
+from lots.models import (
+    ApprovalRequest, FefoDeviation, Lot, LotLink, LotTransfer, Movement, QualityCheck, ReceptionPallet,
+)
+from production.pipeline import module_active, require_module
 from tenants.models import User
 
 THOUSANDTH = Decimal("0.001")
@@ -120,6 +122,9 @@ def _lot_values(lot):
         "date_type": lot.date_type, "expiry_date": lot.expiry_date.isoformat() if lot.expiry_date else None,
         "block_code": lot.block_code, "block_reason": lot.block_reason, "organic_status": lot.organic_status,
         "parcel_id": str(lot.parcel_id) if lot.parcel_id else None, "site_id": str(lot.site_id) if lot.site_id else None,
+        "variety_id": str(lot.variety_id) if lot.variety_id else None,
+        "harvest_date": lot.harvest_date.isoformat() if lot.harvest_date else None,
+        "truck_plate": lot.truck_plate, "carrier_id": str(lot.carrier_id) if lot.carrier_id else None,
     }
 
 
@@ -149,7 +154,8 @@ def _movement(*, tenant_id, user, lot, movement_type, quantity, partner=None, re
 @transaction.atomic
 def create_lot(*, tenant_id, user, article, quantity, entry_type, supplier=None, supplier_lot_code="",
                date_type="", expiry_date=None, temperature_c=None, visual_ok=None, block_reason="", block_code="",
-               occurred_at=None, organic_status="", parcel=None, site=None, late_reason_code="", late_comment=""):
+               occurred_at=None, organic_status="", parcel=None, site=None, late_reason_code="", late_comment="",
+               variety=None, harvest_date=None, truck_plate="", carrier=None):
     """Brique commune : cree un lot et son mouvement d'entree (reception ou production)."""
     if entry_type not in (Movement.Type.RECEPTION, Movement.Type.PRODUCTION):
         raise ValidationError({"entry_type": ["Type d'entrée invalide."]})
@@ -161,7 +167,8 @@ def create_lot(*, tenant_id, user, article, quantity, entry_type, supplier=None,
         production_date=day, reception_temperature_c=temperature_c, reception_visual_ok=visual_ok,
         status=Lot.Status.BLOQUE if block_reason else Lot.Status.DISPONIBLE, block_reason=block_reason,
         block_code=(block_code or reasons.RECEPTION_NON_CONFORME) if block_reason else "",
-        organic_status=organic_status, parcel=parcel, site=site,
+        organic_status=organic_status, parcel=parcel, site=site, variety=variety, harvest_date=harvest_date,
+        truck_plate=truck_plate, carrier=carrier,
     )
     _movement(
         tenant_id=tenant_id, user=user, lot=lot, movement_type=entry_type, quantity=quantity, partner=supplier,
@@ -177,15 +184,32 @@ def create_lot(*, tenant_id, user, article, quantity, entry_type, supplier=None,
 
 
 @transaction.atomic
-def receive_lot(*, tenant_id, user, article, supplier, supplier_lot_code, quantity, unit, date_type=None,
+def receive_lot(*, tenant_id, user, article, supplier, supplier_lot_code="", quantity=None, unit="", date_type=None,
                 expiry_date=None, visual_ok=True, temperature_c=None, reason_code="", comment="", occurred_at=None,
-                parcel=None, organic_status="", site=None, late_reason_code="", late_comment=""):
+                parcel=None, organic_status="", site=None, late_reason_code="", late_comment="", variety=None,
+                harvest_date=None, truck_plate="", carrier=None, pallets=None):
     """US-04 (partie API) : reception d'un lot fournisseur.
 
     Statut bio : recopie de la parcelle quand elle est choisie, sinon choisi a la reception. Sans objet pour
-    un emballage.
+    un emballage. Variete, date de recolte, camion et pesee par palette : options activables (ecran Pipeline).
+    Avec des palettes, la quantite du lot est calculee (fruits moins dechets, en kg).
     """
     errors = {}
+    pallets = pallets or []
+    extra = _check_reception_details(
+        article=article, supplier=supplier, parcel=parcel, variety=variety, harvest_date=harvest_date,
+        truck_plate=truck_plate, carrier=carrier, pallets=pallets, occurred_at=occurred_at, errors=errors,
+    )
+    if pallets and not errors.get("pallets"):
+        computed = sum((p["fruit_weight_kg"] - p.get("waste_kg", 0) for p in pallets), Decimal("0"))
+        if computed <= 0:
+            errors["pallets"] = ["Les déchets égalent le poids des fruits : rien n'entre en stock."]
+        elif quantity is not None and quantity != computed:
+            errors["quantity"] = [f"Avec la pesée par palette, la quantité est calculée ({computed} kg) : "
+                                  "ne la saisissez pas."]
+        quantity, unit = computed, article.base_unit
+    elif quantity is None:
+        errors["quantity"] = ["Quantité obligatoire (ou pesée par palette)."]
     organic_status = organic_status or ""
     if article.article_type == Article.Type.EMBALLAGE:
         if parcel is not None:
@@ -225,16 +249,107 @@ def receive_lot(*, tenant_id, user, article, supplier, supplier_lot_code, quanti
         # Fruit frais sans date sur l'etiquette : DDM calculee depuis la duree de vie de l'article.
         expiry_date = timezone.localtime(occurred_at).date() + datetime.timedelta(days=article.shelf_life_days)
         date_type = Lot.DateType.DDM
-    base_quantity = to_base_quantity(article=article, quantity=quantity, unit=unit)
-    return create_lot(
+    base_quantity = to_base_quantity(article=article, quantity=quantity, unit=unit or article.base_unit)
+    lot = create_lot(
         tenant_id=tenant_id, user=user, article=article, quantity=base_quantity, entry_type=Movement.Type.RECEPTION,
         supplier=supplier, supplier_lot_code=supplier_lot_code, date_type=date_type or "", expiry_date=expiry_date,
         temperature_c=temperature_c, visual_ok=visual_ok,
         # Reception non conforme : le lot nait bloque (cycle de vie du PRD).
         block_reason=block_reason, block_code=reason_code if block_reason else "", occurred_at=occurred_at,
         organic_status=organic_status, parcel=parcel, site=site, late_reason_code=late_reason_code,
-        late_comment=late_comment,
+        late_comment=late_comment, **extra,
     )
+    for number, p in enumerate(pallets, start=1):
+        pallet = ReceptionPallet.objects.create(
+            tenant_id=tenant_id, lot=lot, number=number, crate_count=p["crate_count"],
+            pallet_tare_kg=p["pallet_tare_kg"], fruit_weight_kg=p["fruit_weight_kg"], waste_kg=p.get("waste_kg", 0),
+        )
+        record_audit(tenant_id=tenant_id, user=user, action="create", entity=pallet, new_values={
+            "lot_id": str(lot.id), "number": number, "crate_count": pallet.crate_count,
+            "pallet_tare_kg": str(pallet.pallet_tare_kg), "fruit_weight_kg": str(pallet.fruit_weight_kg),
+            "waste_kg": str(pallet.waste_kg),
+        })
+    if pallets:
+        publish_event(tenant_id=tenant_id, event_type="lot.pallets_weighed", payload={
+            "lot_id": str(lot.id), "pallets": len(pallets), "crates": sum(p["crate_count"] for p in pallets),
+            "waste_kg": str(sum((p.get("waste_kg", 0) for p in pallets), Decimal("0"))),
+        })
+    return lot
+
+
+PLATE_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -")
+MAX_PALLETS = 60
+
+
+def normalize_plate(plate):
+    """Plaque en majuscules, espaces simples. Lettres, chiffres, espace et tiret seulement."""
+    return " ".join((plate or "").upper().split())
+
+
+def _check_reception_details(*, article, supplier, parcel, variety, harvest_date, truck_plate, carrier, pallets,
+                             occurred_at, errors):
+    """Options de reception (fiche papier du pilote, 05/12/2026). Chacune s'active par client (ecran Pipeline).
+
+    Renvoie les champs a poser sur le lot. Les erreurs s'ajoutent a `errors` (tout est signale d'un coup).
+    """
+    is_packaging = article.article_type == Article.Type.EMBALLAGE
+    # Code parcelle : facultatif par defaut. Option « obligatoire » : exige des qu'un producteur a des parcelles.
+    if (parcel is None and not is_packaging and module_active("parcelle_obligatoire")
+            and supplier.parcels.filter(is_active=True).exists()):
+        errors["parcel"] = ["Choisissez la parcelle d'origine (obligatoire pour votre entreprise)."]
+
+    varieties_on = module_active("variete_recolte")
+    if (variety is not None or harvest_date is not None) and not varieties_on:
+        errors["variety"] = ["« Variété et date de récolte » est désactivé pour votre entreprise (écran Pipeline)."]
+    elif varieties_on and not is_packaging:
+        has_varieties = ListValue.objects.filter(list_code=ListValue.List.VARIETE, article=article,
+                                                 is_active=True).exists()
+        if variety is not None and (variety.list_code != ListValue.List.VARIETE or variety.article_id != article.id):
+            errors["variety"] = ["Cette variété n'est pas une variété de cet article."]
+        elif variety is not None and not variety.is_active:
+            errors["variety"] = ["Cette variété est désactivée."]
+        elif variety is None and has_varieties:
+            errors["variety"] = ["Choisissez la variété."]
+        if harvest_date is None and has_varieties:
+            errors["harvest_date"] = ["Date de récolte obligatoire pour un fruit."]
+    elif variety is not None:
+        errors["variety"] = ["Pas de variété pour un emballage."]
+    if harvest_date is not None:
+        received = timezone.localtime(occurred_at).date() if occurred_at else timezone.localdate()
+        if harvest_date > received:
+            errors["harvest_date"] = ["La récolte ne peut pas être après la réception."]
+
+    truck_plate = normalize_plate(truck_plate)
+    if (truck_plate or carrier is not None) and not module_active("camion_transporteur"):
+        errors["truck_plate"] = ["« Camion et transporteur » est désactivé pour votre entreprise (écran Pipeline)."]
+    else:
+        if truck_plate and (len(truck_plate) < 2 or not set(truck_plate) <= PLATE_CHARS):
+            errors["truck_plate"] = ["Plaque : lettres, chiffres, espaces et tirets seulement."]
+        if carrier is not None and (carrier.list_code != ListValue.List.TRANSPORTEUR or not carrier.is_active):
+            errors["carrier"] = ["Choisissez un transporteur actif de la liste."]
+
+    if pallets:
+        if not module_active("pesee_tare"):
+            errors["pallets"] = ["« Pesée par palette » est désactivée pour votre entreprise (écran Pipeline)."]
+        elif article.base_unit != Article.Unit.KG:
+            errors["pallets"] = ["La pesée par palette se fait pour un article suivi en kg."]
+        elif len(pallets) > MAX_PALLETS:
+            errors["pallets"] = [f"{MAX_PALLETS} palettes au plus par livraison."]
+        else:
+            problems = []
+            for n, p in enumerate(pallets, start=1):
+                waste = p.get("waste_kg") or Decimal("0")
+                if p["crate_count"] <= 0:
+                    problems.append(f"palette {n} : nombre de caisses à saisir")
+                if p["pallet_tare_kg"] < 0:
+                    problems.append(f"palette {n} : poids de la palette vide négatif")
+                if p["fruit_weight_kg"] <= 0:
+                    problems.append(f"palette {n} : poids des fruits à saisir")
+                elif waste < 0 or waste > p["fruit_weight_kg"]:
+                    problems.append(f"palette {n} : déchets entre 0 et le poids des fruits")
+            if problems:
+                errors["pallets"] = [", ".join(problems).capitalize() + "."]
+    return {"variety": variety, "harvest_date": harvest_date, "truck_plate": truck_plate, "carrier": carrier}
 
 
 # Sorties, blocage, annulation --------------------------------------------
@@ -414,6 +529,7 @@ def transfer_lot(*, tenant_id, user, lot_id, to_site, quantity=None, unit=None, 
             production_date=lot.production_date, reception_temperature_c=lot.reception_temperature_c,
             reception_visual_ok=lot.reception_visual_ok, status=lot.status, block_code=lot.block_code,
             block_reason=lot.block_reason, organic_status=lot.organic_status, parcel=lot.parcel, site=to_site,
+            variety=lot.variety, harvest_date=lot.harvest_date, truck_plate=lot.truck_plate, carrier=lot.carrier,
         )
         record_audit(tenant_id=tenant_id, user=user, action="create", entity=arrived, new_values=_lot_values(arrived))
         late = {"late_reason_code": late_reason_code, "late_comment": late_comment}

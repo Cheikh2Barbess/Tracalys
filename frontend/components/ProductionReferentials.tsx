@@ -653,3 +653,118 @@ export function RouteSection() {
     </section>
   );
 }
+
+// Listes de choix de l'entreprise (regle du projet : listes codees plutot que texte libre).
+// Varietes : par article (Kent, Amelie, Brooks pour la mangue). Transporteurs : liste simple.
+type ListValue = { id: string; list_code: string; label: string; article: string | null; article_code: string | null; article_name: string | null; is_active: boolean };
+type ArticleOption = { id: string; code: string; name: string; article_type: string };
+
+export function ListValueSection() {
+  const [rows, setRows] = useState<ListValue[]>([]);
+  const [articles, setArticles] = useState<ArticleOption[]>([]);
+  const [listCode, setListCode] = useState("variete");
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api<ListValue[]>(`list-values/?list_code=${listCode}`).then(setRows).catch(() => setRows([]));
+  }, [listCode]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    api<{ results: ArticleOption[] }>("articles/?page_size=200&active=true")
+      .then((d) => setArticles(d.results.filter((a) => a.article_type !== "emballage")))
+      .catch(() => setArticles([]));
+  }, []);
+
+  async function onAdd(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
+    const payload: Record<string, unknown> = { list_code: listCode, label: String(form.get("label") || "").trim() };
+    if (listCode === "variete") payload.article = form.get("article");
+    try {
+      await api("list-values/", { method: "POST", body: JSON.stringify(payload) });
+      formEl.reset();
+      load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+  async function toggle(row: ListValue) {
+    setError(null);
+    try {
+      await api(`list-values/${row.id}/`, { method: "PATCH", body: JSON.stringify({ is_active: !row.is_active }) });
+      load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+  return (
+    <section>
+      <h2>Listes de choix</h2>
+      <p style={{ color: "var(--muted)" }}>
+        Valeurs proposées à la réception. Une valeur déjà utilisée ne se supprime pas : désactivez-la.
+      </p>
+      <p>
+        <label>
+          Liste{" "}
+          <select value={listCode} onChange={(e) => setListCode(e.target.value)}>
+            <option value="variete">Variétés (par article)</option>
+            <option value="transporteur">Transporteurs</option>
+          </select>
+        </label>
+      </p>
+      <form onSubmit={onAdd} style={{ ...box, display: "flex", flexWrap: "wrap", alignItems: "center" }}>
+        {listCode === "variete" && (
+          <label>
+            Article{" "}
+            <select name="article" required defaultValue="">
+              <option value="" disabled>
+                (choisir)
+              </option>
+              {articles.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.code} {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label>
+          {listCode === "variete" ? "Variété" : "Transporteur"} <input name="label" required maxLength={100} />
+        </label>
+        <button type="submit">Ajouter</button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {rows.length === 0 ? (
+        <p>Aucune valeur.</p>
+      ) : (
+        <table cellPadding={4}>
+          <thead>
+            <tr style={{ textAlign: "left" }}>
+              {listCode === "variete" && <th>Article</th>}
+              <th>Valeur</th>
+              <th>État</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                {listCode === "variete" && (
+                  <td>
+                    {r.article_code} {r.article_name}
+                  </td>
+                )}
+                <td>{r.label}</td>
+                <td>{r.is_active ? "Active" : "Désactivée"}</td>
+                <td>
+                  <button onClick={() => toggle(r)}>{r.is_active ? "Désactiver" : "Réactiver"}</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}

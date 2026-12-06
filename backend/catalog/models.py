@@ -190,3 +190,33 @@ class Parcel(TenantModel):
 
     def __str__(self):
         return self.code
+
+
+class ListValue(TenantModel):
+    """Valeur d'une liste de choix propre a chaque entreprise (regle du 26/11/2026 : listes codees, pas de texte libre).
+
+    Variete : rattachee a un article (Kent, Amelie et Brooks pour la mangue). Transporteur : sans article.
+    On ne supprime pas une valeur deja utilisee : on la desactive.
+    """
+
+    class List(models.TextChoices):
+        VARIETE = "variete", "Variété"
+        TRANSPORTEUR = "transporteur", "Transporteur"
+
+    list_code = models.CharField("liste", max_length=30, choices=List.choices)
+    label = models.CharField("libellé", max_length=100)
+    article = models.ForeignKey(Article, on_delete=models.PROTECT, null=True, blank=True, related_name="list_values")
+    is_active = models.BooleanField("actif", default=True)
+
+    class Meta:
+        verbose_name = "valeur de liste"
+        constraints = [
+            models.UniqueConstraint("tenant", "list_code", "article", Lower("label"), nulls_distinct=False,
+                                    name="listvalue_unique_label"),
+            models.CheckConstraint(condition=~Q(list_code="variete") | Q(article__isnull=False),
+                                   name="listvalue_variety_has_article"),
+        ]
+        indexes = [models.Index(fields=["tenant", "list_code"])]
+
+    def __str__(self):
+        return self.label

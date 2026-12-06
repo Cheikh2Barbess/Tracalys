@@ -2,7 +2,7 @@
 
 from rest_framework import serializers
 
-from catalog.models import Allergen, Article, ArticleAllergen, OrganicStatus, Parcel, Partner, UnitConversion
+from catalog.models import Allergen, Article, ArticleAllergen, ListValue, OrganicStatus, Parcel, Partner, UnitConversion
 
 
 class AllergenSerializer(serializers.ModelSerializer):
@@ -146,4 +146,23 @@ class ParcelFilterSerializer(serializers.Serializer):
     q = serializers.CharField(required=False, allow_blank=True)
     producer = serializers.UUIDField(required=False)
     organic_status = serializers.ChoiceField(choices=OrganicStatus.choices, required=False)
+    active = serializers.BooleanField(required=False, allow_null=True, default=None)
+
+
+class ListValueSerializer(serializers.ModelSerializer):
+    list_code = serializers.ChoiceField(choices=ListValue.List.choices)
+    article = serializers.UUIDField(source="article_id", required=False, allow_null=True)
+    article_code = serializers.CharField(source="article.code", read_only=True, default=None)
+    article_name = serializers.CharField(source="article.name", read_only=True, default=None)
+
+    class Meta:
+        model = ListValue
+        fields = ["id", "list_code", "label", "article", "article_code", "article_name", "is_active", "created_at"]
+        read_only_fields = ["id", "created_at"]
+        validators = []
+
+
+class ListValueFilterSerializer(serializers.Serializer):
+    list_code = serializers.ChoiceField(choices=ListValue.List.choices, required=False)
+    article = serializers.UUIDField(required=False)
     active = serializers.BooleanField(required=False, allow_null=True, default=None)

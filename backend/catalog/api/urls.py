@@ -14,4 +14,6 @@ urlpatterns = [
     path("partners/<uuid:pk>/", views.PartnerDetailView.as_view(), name="partner-detail"),
     path("parcels/", views.ParcelListView.as_view(), name="parcel-list"),
     path("parcels/<uuid:pk>/", views.ParcelDetailView.as_view(), name="parcel-detail"),
+    path("list-values/", views.ListValueListView.as_view(), name="list-value-list"),
+    path("list-values/<uuid:pk>/", views.ListValueDetailView.as_view(), name="list-value-detail"),
 ]

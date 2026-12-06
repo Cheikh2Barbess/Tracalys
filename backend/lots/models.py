@@ -47,6 +47,11 @@ class Lot(TenantModel):
     )
     # Site (usine) ou se trouve le lot. Vide quand l'entreprise n'a declare aucun site.
     site = models.ForeignKey("tenants.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="lots")
+    # Reception (fiche papier du pilote, 05/12/2026). Recopies sur un lot cree par transfert partiel.
+    variety = models.ForeignKey("catalog.ListValue", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    harvest_date = models.DateField("date de récolte", null=True, blank=True)
+    truck_plate = models.CharField("plaque du camion", max_length=20, blank=True)
+    carrier = models.ForeignKey("catalog.ListValue", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
 
     class Meta:
         verbose_name = "lot"
@@ -63,6 +68,32 @@ class Lot(TenantModel):
 
     def __str__(self):
         return self.code
+
+
+class ReceptionPallet(TenantModel):
+    """Pesee d'une palette a la reception (fiche papier du pilote). INSERTION SEULE.
+
+    La quantite du lot = somme des poids de fruits moins somme des dechets, en kg.
+    """
+
+    lot = models.ForeignKey(Lot, on_delete=models.PROTECT, related_name="pallets")
+    number = models.PositiveSmallIntegerField("n° de palette")
+    crate_count = models.PositiveIntegerField("nombre de caisses")
+    pallet_tare_kg = models.DecimalField("poids de la palette vide (kg)", max_digits=10, decimal_places=3)
+    fruit_weight_kg = models.DecimalField("poids des fruits (kg)", max_digits=12, decimal_places=3)
+    waste_kg = models.DecimalField("déchets (kg)", max_digits=12, decimal_places=3, default=0)
+
+    class Meta:
+        verbose_name = "palette pesée à la réception"
+        ordering = ["number"]
+        constraints = [
+            models.UniqueConstraint(fields=["lot", "number"], name="pallet_unique_number_per_lot"),
+            models.CheckConstraint(condition=Q(crate_count__gt=0), name="pallet_crates_positive"),
+            models.CheckConstraint(condition=Q(pallet_tare_kg__gte=0), name="pallet_tare_not_negative"),
+            models.CheckConstraint(condition=Q(fruit_weight_kg__gt=0), name="pallet_fruit_positive"),
+            models.CheckConstraint(condition=Q(waste_kg__gte=0) & Q(waste_kg__lte=F("fruit_weight_kg")),
+                                   name="pallet_waste_within_fruit"),
+        ]
 
 
 class Movement(TenantModel):

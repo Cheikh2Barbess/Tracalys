@@ -40,8 +40,9 @@ def _o(block, code, label, path):
     return {"code": code, "block": block, "kind": Kind.OBLIGATOIRE, "label": label, "path": path}
 
 
-def _m(block, code, label, path):
-    return {"code": code, "block": block, "kind": Kind.MODULE, "label": label, "path": path}
+def _m(block, code, label, path, default=True):
+    # `default` : etat sans reglage. Une option qui ajoute une obligation part desactivee (le client l'active).
+    return {"code": code, "block": block, "kind": Kind.MODULE, "label": label, "path": path, "default": default}
 
 
 def _p(block, code, label, phase):
@@ -57,7 +58,10 @@ CATALOG = [
     _p(1, "estimation_recolte", "Estimation de récolte par parcelle", FIN_P1),
     _p(1, "inspection_interne", "Inspection interne des membres", "Phase 2"),
     _o(2, "reception", "Réception et création du lot", "/receptions"),
-    _p(2, "pesee_tare", "Pesée brute, tare et nombre de caisses", AVANT_SAISON),
+    _m(2, "variete_recolte", "Variété et date de récolte à la réception", "/receptions"),
+    _m(2, "parcelle_obligatoire", "Code parcelle obligatoire à la réception", "/receptions", default=False),
+    _m(2, "camion_transporteur", "Camion (plaque) et transporteur à la réception", "/receptions"),
+    _m(2, "pesee_tare", "Pesée par palette (caisses, palette vide, fruits, déchets)", "/receptions"),
     _p(2, "tri_entree", "Tri d'entrée en trois classes", AVANT_SAISON),
     _p(2, "collecte_hors_ligne", "Collecte en brousse hors ligne", "Phase 2"),
     _t(3, "murissement"),
@@ -101,7 +105,7 @@ def module_active(code):
     from production.models import PipelineSetting
 
     setting = PipelineSetting.objects.filter(code=code).first()
-    return setting is None or setting.is_active
+    return BY_CODE[code].get("default", True) if setting is None else setting.is_active
 
 
 def require_module(code, field="non_field_errors"):

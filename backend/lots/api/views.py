@@ -7,7 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from catalog.models import Article, OrganicStatus, Parcel, Partner
+from catalog.models import Article, ListValue, OrganicStatus, Parcel, Partner
 from lots.models import Lot
 from core.sites import check_user_site, on_user_site, site_options
 from core.api import TenantAPIView
@@ -35,7 +35,10 @@ from lots.api.serializers import (
     TransferCreateSerializer,
     TransferSerializer,
 )
+from production.pipeline import module_active
 from tenants.models import Site, User
+
+RECEPTION_OPTIONS = ("variete_recolte", "parcelle_obligatoire", "camion_transporteur", "pesee_tare")
 from tenants.permissions import (
     ApprovalPermission, BlockLotPermission, LotPermission, ProductionPermission, QualityCheckPermission,
     ReceptionPermission, TraceabilityPermission,
@@ -96,6 +99,13 @@ class ReceptionView(TenantAPIView):
             data["parcel"] = Parcel.objects.filter(pk=parcel_id).first()
             if data["parcel"] is None:
                 raise ValidationError({"parcel": ["Introuvable."]})
+        for field in ("variety", "carrier"):
+            value_id = data.pop(field, None)
+            if value_id:
+                data[field] = ListValue.objects.filter(pk=value_id).first()
+                if data[field] is None:
+                    raise ValidationError({field: ["Introuvable."]})
+        data["pallets"] = [dict(p) for p in data.get("pallets", [])]
         lot = services.receive_lot(tenant_id=request.user.tenant_id, user=request.user, article=article,
                                    supplier=supplier, **data)
         return Response(_detail(lot.id), status=status.HTTP_201_CREATED)
@@ -117,6 +127,9 @@ class ReceptionOptionsView(TenantAPIView):
             "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
             "organic_statuses": [{"code": c, "label": label} for c, label in OrganicStatus.choices],
             "sites": site_options(request.user),
+            "carriers": [{"id": str(c.id), "label": c.label} for c in selectors.reception_carriers()],
+            # Options de reception activables par client (ecran Pipeline).
+            "options": {code: module_active(code) for code in RECEPTION_OPTIONS},
         })
 
 

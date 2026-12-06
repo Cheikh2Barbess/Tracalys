@@ -292,3 +292,27 @@ class FefoDeviation(TenantModel):
 
     class Meta:
         verbose_name = "écart au FEFO"
+
+
+class Downgrade(TenantModel):
+    """Declassement : une partie d'un lot (morceaux non conformes) devient un autre produit. INSERTION SEULE.
+
+    Reponse du pilote (05/12/2026) : les morceaux declasses deviennent un autre produit. Le nouveau lot est enfant
+    du lot d'origine (genealogie et rappel suivis), avec une consommation sur l'origine et une production sur le
+    nouveau lot.
+    """
+
+    source_lot = models.ForeignKey(Lot, on_delete=models.PROTECT, related_name="downgrades_out")
+    lot = models.OneToOneField(Lot, on_delete=models.PROTECT, related_name="downgrade_origin")
+    quantity = models.DecimalField("quantité déclassée (unité de base)", max_digits=18, decimal_places=3)
+    reason_code = models.CharField("motif (code)", max_length=40)
+    comment = models.TextField("précision", blank=True)
+    occurred_at = models.DateTimeField("date réelle")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+")
+    late_reason_code = models.CharField("motif de saisie tardive (code)", max_length=40, blank=True)
+    late_comment = models.TextField("précision sur la saisie tardive", blank=True)
+
+    class Meta:
+        verbose_name = "déclassement"
+        constraints = [models.CheckConstraint(condition=Q(quantity__gt=0), name="downgrade_quantity_positive")]
+        indexes = [models.Index(fields=["tenant", "occurred_at"])]

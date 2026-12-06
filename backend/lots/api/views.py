@@ -14,6 +14,8 @@ from core.api import TenantAPIView
 from lots import reasons, selectors, services
 from lots.api.serializers import (
     ApprovalCreateSerializer,
+    DowngradeCreateSerializer,
+    DowngradeSerializer,
     QualityCheckCreateSerializer,
     QualityCheckSerializer,
     RecallQuerySerializer,
@@ -421,3 +423,49 @@ class CancelView(_ApprovalDecisionView):
 
     def decide(self, request, req, data):
         services.cancel_request(tenant_id=request.user.tenant_id, user=request.user, request_id=req.id)
+
+
+
+# Declassement -------------------------------------------------------------------
+
+
+class DowngradeListView(TenantAPIView):
+    permission_classes = [IsAuthenticated, LotPermission]
+
+    @extend_schema(responses={200: DowngradeSerializer(many=True)})
+    def get(self, request):
+        return Response(DowngradeSerializer(selectors.downgrades(user=request.user), many=True).data)
+
+
+class DowngradeView(TenantAPIView):
+    """Declasser une partie d'un lot en un autre produit (Admin, Qualite, Production, Operateur)."""
+
+    permission_classes = [IsAuthenticated, LotPermission]
+
+    @extend_schema(request=DowngradeCreateSerializer, responses={201: DowngradeSerializer})
+    def post(self, request, pk):
+        lot = selectors.lot_to_act_on_or_404(user=request.user, lot_id=pk)
+        serializer = DowngradeCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        article = Article.objects.filter(pk=data.pop("target_article")).first()
+        if article is None:
+            raise ValidationError({"target_article": ["Introuvable."]})
+        downgrade = services.downgrade_lot(tenant_id=request.user.tenant_id, user=request.user, lot_id=lot.id,
+                                           target_article=article, **data)
+        return Response(DowngradeSerializer(downgrade).data, status=status.HTTP_201_CREATED)
+
+
+class DowngradeOptionsView(TenantAPIView):
+    permission_classes = [IsAuthenticated, LotPermission]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        targets = Article.objects.filter(
+            is_active=True, article_type__in=[Article.Type.SEMI_FINI, Article.Type.FINI]).order_by("code")
+        return Response({
+            "lots": LotSerializer(selectors.downgradable_lots(user=request.user), many=True).data,
+            "articles": [{"id": str(a.id), "code": a.code, "name": a.name, "base_unit": a.base_unit} for a in targets],
+            "reasons": reasons.as_options(reasons.DOWNGRADE),
+            "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
+        })

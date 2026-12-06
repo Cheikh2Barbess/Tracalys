@@ -16,7 +16,7 @@ from catalog.models import Article, ListValue, OrganicStatus
 from events.services import publish_event
 from lots import reasons, selectors
 from lots.models import (
-    ApprovalRequest, FefoDeviation, Lot, LotLink, LotTransfer, Movement, QualityCheck, ReceptionPallet,
+    ApprovalRequest, Downgrade, FefoDeviation, Lot, LotLink, LotTransfer, Movement, QualityCheck, ReceptionPallet,
 )
 from production.pipeline import module_active, require_module
 from tenants.models import User
@@ -549,6 +549,64 @@ def transfer_lot(*, tenant_id, user, lot_id, to_site, quantity=None, unit=None, 
         "to_site_id": str(to_site.id), "quantity": str(base),
     })
     return transfer
+
+
+# Declassement ---------------------------------------------------------------
+
+
+@transaction.atomic
+def downgrade_lot(*, tenant_id, user, lot_id, target_article, quantity, reason_code, comment="", occurred_at=None,
+                  late_reason_code="", late_comment=""):
+    """Une partie d'un lot devient un autre produit (ex. mangue sechee en brisures). Le nouveau lot garde le statut
+    bio, le site et la date limite du lot d'origine, et en est l'enfant dans la genealogie."""
+    require_module("declassement")
+    reason_code, comment = reasons.check(reasons.DOWNGRADE, reason_code, comment)
+    occurred_at, late_reason_code, late_comment = check_entry_time(occurred_at, late_reason_code, late_comment)
+    lot = _lock(lot_id)
+    errors = {}
+    if lot.article.article_type == Article.Type.EMBALLAGE:
+        errors["lot"] = ["Un emballage ne se déclasse pas."]
+    if user.site_id and lot.site_id != user.site_id:
+        errors["lot"] = [f"Le lot {lot.code} n'est pas sur votre site."]
+    if target_article.id == lot.article_id:
+        errors["target_article"] = ["Choisissez un autre produit que celui du lot."]
+    elif not target_article.is_active:
+        errors["target_article"] = ["Ce produit est désactivé."]
+    elif target_article.article_type in (Article.Type.EMBALLAGE, Article.Type.MATIERE):
+        errors["target_article"] = ["Le produit déclassé est un semi-fini ou un produit fini."]
+    elif target_article.base_unit != lot.article.base_unit:
+        errors["target_article"] = [
+            f"Le produit déclassé doit être suivi dans la même unité que le lot ({lot.article.get_base_unit_display()})."
+        ]
+    if quantity is None or quantity <= 0:
+        errors["quantity"] = ["La quantité doit être strictement positive."]
+    if errors:
+        raise ValidationError(errors)
+    quantity = to_base_quantity(article=lot.article, quantity=quantity, unit=lot.article.base_unit)
+    label = reasons.text(reasons.DOWNGRADE, reason_code, comment)
+    record_exit(tenant_id=tenant_id, user=user, lot_id=lot.id, movement_type=Movement.Type.CONSOMMATION,
+                quantity=quantity, occurred_at=occurred_at, reason=f"Déclassement : {label}",
+                late_reason_code=late_reason_code, late_comment=late_comment)
+    new_lot = create_lot(
+        tenant_id=tenant_id, user=user, article=target_article, quantity=quantity, entry_type=Movement.Type.PRODUCTION,
+        date_type=lot.date_type, expiry_date=lot.expiry_date, occurred_at=occurred_at,
+        organic_status=lot.organic_status, site=lot.site, late_reason_code=late_reason_code, late_comment=late_comment,
+        variety=lot.variety, harvest_date=lot.harvest_date,
+    )
+    link_lots(tenant_id=tenant_id, user=user, parent=lot, child=new_lot)
+    downgrade = Downgrade.objects.create(
+        tenant_id=tenant_id, source_lot=lot, lot=new_lot, quantity=quantity, reason_code=reason_code, comment=comment,
+        occurred_at=occurred_at, user=user, late_reason_code=late_reason_code, late_comment=late_comment,
+    )
+    record_audit(tenant_id=tenant_id, user=user, action="create", entity=downgrade, new_values={
+        "source_lot_id": str(lot.id), "lot_id": str(new_lot.id), "quantity": str(quantity),
+        "reason_code": reason_code, "reason": label, "occurred_at": occurred_at.isoformat(),
+    })
+    publish_event(tenant_id=tenant_id, event_type="lot.downgraded", payload={
+        "downgrade_id": str(downgrade.id), "source_lot_id": str(lot.id), "lot_id": str(new_lot.id),
+        "quantity": str(quantity), "reason_code": reason_code,
+    })
+    return downgrade
 
 
 # Controle qualite ---------------------------------------------------------

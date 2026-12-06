@@ -11,7 +11,7 @@ from django.http import Http404
 
 from catalog.models import Article, ListValue, Parcel, Partner
 from core.sites import check_user_site, locked_site_id, on_user_site
-from lots.models import ApprovalRequest, Lot, LotLink, Movement
+from lots.models import ApprovalRequest, Downgrade, Lot, LotLink, Movement
 from tenants.models import User
 
 ZERO = Value(Decimal("0"), output_field=DecimalField(max_digits=18, decimal_places=3))
@@ -21,7 +21,7 @@ MAX_DEPTH = 20
 
 def lots(*, article_id=None, status=None, search=None):
     qs = (
-        Lot.objects.select_related("article", "supplier", "parcel", "site")
+        Lot.objects.select_related("article", "supplier", "parcel", "site", "variety", "carrier")
         .annotate(balance=Coalesce(Sum("movements__quantity"), ZERO))
         .order_by("-created_at")
     )
@@ -360,3 +360,18 @@ def fefo_first_ids(lot_list):
             first[key] = lot.expiry_date
     return {lot.id for lot in lot_list if lot.expiry_date is not None
             and lot.expiry_date == first[(lot.article_id, lot.site_id)]}
+
+
+def downgrades(*, user, limit=100):
+    qs = Downgrade.objects.select_related("source_lot__article", "lot__article", "user").order_by("-occurred_at")
+    return on_user_site(qs, user, "lot__site_id")[:limit]
+
+
+def downgradable_lots(*, user):
+    """Lots disponibles avec du stock, hors emballages et matieres premieres (des morceaux se declassent)."""
+    qs = (
+        lots().filter(status=Lot.Status.DISPONIBLE)
+        .exclude(article__article_type__in=[Article.Type.EMBALLAGE, Article.Type.MATIERE])
+        .filter(balance__gt=0)
+    )
+    return on_user_site(qs, user)[:300]

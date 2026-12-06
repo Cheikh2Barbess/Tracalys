@@ -366,3 +366,38 @@ class TransferSerializer(serializers.Serializer):
 
     def get_late_reason_label(self, t):
         return reasons.text(reasons.LATE_ENTRY, t.late_reason_code, t.late_comment) if t.late_reason_code else ""
+
+
+class DowngradeCreateSerializer(serializers.Serializer):
+    target_article = serializers.UUIDField(help_text="Produit déclassé (semi-fini ou fini, même unité que le lot).")
+    quantity = serializers.DecimalField(max_digits=15, decimal_places=3, help_text="Unité de base du lot.")
+    reason_code = serializers.ChoiceField(choices=list(reasons.DOWNGRADE))
+    comment = serializers.CharField(required=False, allow_blank=True, default="", help_text="Obligatoire pour « autre ».")
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+    late_reason_code = serializers.ChoiceField(choices=list(reasons.LATE_ENTRY), required=False, allow_blank=True,
+                                               default="")
+    late_comment = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class DowngradeSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    source_lot_id = serializers.UUIDField()
+    source_lot_code = serializers.CharField(source="source_lot.code")
+    source_article_name = serializers.CharField(source="source_lot.article.name")
+    lot_id = serializers.UUIDField()
+    lot_code = serializers.CharField(source="lot.code")
+    article_name = serializers.CharField(source="lot.article.name")
+    base_unit = serializers.CharField(source="lot.article.base_unit")
+    organic_status = serializers.CharField(source="lot.organic_status")
+    quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
+    reason_code = serializers.CharField()
+    reason = serializers.SerializerMethodField()
+    occurred_at = serializers.DateTimeField()
+    username = serializers.CharField(source="user.username", default=None)
+    late = serializers.SerializerMethodField()
+
+    def get_reason(self, obj):
+        return reasons.text(reasons.DOWNGRADE, obj.reason_code, obj.comment)
+
+    def get_late(self, obj):
+        return bool(obj.late_reason_code)

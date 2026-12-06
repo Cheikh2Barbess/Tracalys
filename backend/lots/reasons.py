@@ -131,3 +131,14 @@ def text(codes, code, comment):
 
 def as_options(codes):
     return [{"code": c, "label": label} for c, label in codes.items()]
+
+# Declassement de morceaux non conformes en un autre produit (reponses du pilote, 05/12/2026).
+DOWNGRADE = {
+    "brisures": "Morceaux cassés ou brisures",
+    "calibre": "Taille hors calibre",
+    "couleur": "Couleur non conforme",
+    "aspect": "Aspect (taches, brûlures)",
+    "humidite": "Humidité hors spécification",
+    "durete": "Dureté (trop dur ou trop mou)",
+    OTHER: "Autre (préciser)",
+}

@@ -83,6 +83,7 @@ const NAV: NavItem[] = [
   { href: "/arrets", icon: "circle-pause", label: "Arrêts de ligne", hint: "Séchoir ou ligne à l'arrêt : cause, durée, planifié ou non" },
   { href: "/passation", icon: "calendar-clock", label: "Passation", hint: "Consignes d'une équipe à la suivante, avec le résumé du poste" },
   { href: "/transferts", icon: "arrow-left-right", label: "Transferts", hint: "Envoyer un lot vers une autre usine", roles: ["admin", "production", "operateur"], module: "transfert" },
+  { href: "/declassement", icon: "layers", label: "Déclassement", hint: "Morceaux non conformes vers un autre produit", roles: ["admin", "qualite", "production", "operateur"], module: "declassement" },
   { href: "/qualite", icon: "clipboard-check", label: "Contrôle qualité", hint: "Contrôle qualité d'un lot", roles: ["admin", "qualite"] },
   { href: "/expeditions", icon: "ship", label: "Expéditions", hint: "Conteneur, plomb, certificat d'inspection", roles: ["admin", "production"], module: "expedition" },
   { href: "/bilan", icon: "scale", label: "Bilan matière", hint: "Rendements et écarts", roles: ["admin", "qualite", "production", "lecture"] },

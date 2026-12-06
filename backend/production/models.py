@@ -97,6 +97,10 @@ class ProductionInput(TenantModel):
     run = models.ForeignKey(ProductionRun, on_delete=models.PROTECT, related_name="inputs")
     lot = models.ForeignKey("lots.Lot", on_delete=models.PROTECT, related_name="production_uses")
     quantity = models.DecimalField("quantité consommée (unité de base)", max_digits=18, decimal_places=3)
+    # Fruits sortis du lot puis remis en stock de murissement (pas assez murs). Ils restent dans le lot : seule
+    # `quantity` est consommee. Fiche matiere premiere du pilote, colonne « retour stock mûr ».
+    returned_quantity = models.DecimalField("retour en stock de mûrissement", max_digits=18, decimal_places=3,
+                                            default=0)
     movement = models.OneToOneField("lots.Movement", on_delete=models.PROTECT, related_name="production_input")
 
     class Meta:
@@ -104,6 +108,7 @@ class ProductionInput(TenantModel):
         constraints = [
             models.UniqueConstraint(fields=["run", "lot"], name="run_input_unique_lot"),
             models.CheckConstraint(condition=Q(quantity__gt=0), name="run_input_positive"),
+            models.CheckConstraint(condition=Q(returned_quantity__gte=0), name="run_input_returned_not_negative"),
         ]
 
 

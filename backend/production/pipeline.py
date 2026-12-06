@@ -65,6 +65,7 @@ CATALOG = [
     _p(2, "tri_entree", "Tri d'entrée en trois classes", AVANT_SAISON),
     _p(2, "collecte_hors_ligne", "Collecte en brousse hors ligne", "Phase 2"),
     _t(3, "murissement"),
+    _m(3, "retour_murissement", "Retour en stock de mûrissement des fruits pas assez mûrs", "/production"),
     _t(3, "lavage"),
     _t(3, "tri"),
     _t(3, "preparation"),

@@ -15,6 +15,7 @@ from core.api import TenantAPIView
 from lots import reasons as lot_reasons
 from lots import selectors as lot_selectors
 from lots.models import Lot
+from production.pipeline import module_active
 from production import reasons, selectors, services
 from production.api.serializers import (
     AvailableLotSerializer,
@@ -132,6 +133,7 @@ class RunListView(TenantAPIView):
         run = services.declare_run(
             tenant_id=request.user.tenant_id, user=request.user, output_article=article, equipment=equipment,
             site=_site(data.pop("site", None)), inputs=[(found[r["lot"]], r["quantity"]) for r in rows],
+            returns={r["lot"]: r["returned_quantity"] for r in rows if r.get("returned_quantity")},
             output_unit=data.pop("output_unit") or None, **data,
         )
         return Response(RunSerializer(selectors.decorate(selectors.run_or_404(run_id=run.id))).data,
@@ -204,6 +206,8 @@ class ProductionOptionsView(TenantAPIView):
             "waste_reasons": lot_reasons.as_options(reasons.WASTE),
             "late_reasons": lot_reasons.as_options(lot_reasons.LATE_ENTRY),
             "cancel_reasons": lot_reasons.as_options(reasons.RUN_CANCEL),
+            # Option du client (ecran Pipeline) : saisie du retour en stock de murissement par lot consomme.
+            "ripening_return": module_active("retour_murissement"),
             **_shift_options(),
         })
 

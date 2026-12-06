@@ -113,15 +113,18 @@ def _run_values(run):
         "waste_quantity": str(run.waste_quantity), "waste_code": run.waste_code,
         "started_at": run.started_at.isoformat(), "ended_at": run.ended_at.isoformat(),
         "late_reason_code": run.late_reason_code, "shift_code": run.shift_code,
+        "returned_to_ripening": {str(i.lot_id): str(i.returned_quantity) for i in run.inputs.all() if i.returned_quantity},
     }
 
 
 @transaction.atomic
 def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantity, output_unit=None, equipment=None,
                 site=None, started_at=None, ended_at=None, waste_quantity=None, waste_code="", waste_comment="",
-                date_type="", expiry_date=None, late_reason_code="", late_comment="", shift=""):
+                date_type="", expiry_date=None, late_reason_code="", late_comment="", shift="", returns=None):
     """Declare une etape. `inputs` = liste de (lot, quantite en unite de base du lot). `shift` : code du poste,
-    vide = le poste actif qui contient le debut."""
+    vide = le poste actif qui contient le debut. `returns` = {lot_id: quantite remise en stock de murissement}
+    (sortie du lot avec le reste, pas assez mure : elle reste dans le lot, seule la quantite consommee sort)."""
+    returns = {k: v for k, v in (returns or {}).items() if v}
     errors = {}
     if step not in ProductionRun.Step.values:
         errors["step"] = ["Choisissez une étape de la liste."]
@@ -140,6 +143,15 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
     lot_ids = [lot.id for lot, _ in inputs]
     if len(set(lot_ids)) != len(lot_ids):
         errors["inputs"] = ["Un même lot apparaît deux fois : regroupez les quantités."]
+    if returns:
+        from production.pipeline import module_active
+
+        if not module_active("retour_murissement"):
+            errors["inputs"] = ["« Retour en stock de mûrissement » est désactivé pour votre entreprise (écran Pipeline)."]
+        elif any(v < 0 or v != v.quantize(lots.THOUSANDTH) for v in returns.values()):
+            errors["inputs"] = ["Retour en mûrissement : quantité positive, 3 décimales au maximum."]
+        elif set(returns) - set(lot_ids):
+            errors["inputs"] = ["Un retour en mûrissement porte sur un lot consommé par cette déclaration."]
     if not errors:
         errors = _route_errors(step, inputs, output_article)
     if errors:
@@ -209,12 +221,24 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
         late_reason_code=late_reason_code, late_comment=late_comment, shift_code=shift,
     )
     for lot, qty in locked:
+        returned = returns.get(lot.id, Decimal("0"))
+        reason = ""
+        if returned:
+            balance = lots.selectors.lot_balance(lot.id)
+            if qty + returned > balance:
+                raise ValidationError({"inputs": [
+                    f"Lot {lot.code} : consommé ({qty}) plus retour en mûrissement ({returned}) dépassent le stock "
+                    f"({balance})."
+                ]})
+            unit = lot.article.get_base_unit_display()
+            reason = f"Sortie de {qty + returned} {unit}, dont {returned} {unit} remis en stock de mûrissement"
         movement = lots.record_exit(
             tenant_id=tenant_id, user=user, lot_id=lot.id, movement_type=Movement.Type.CONSOMMATION, quantity=qty,
             occurred_at=started_at, late_reason_code=late_reason_code, late_comment=late_comment,
-            fefo_exclude={l.id for l, _ in locked},
+            fefo_exclude={l.id for l, _ in locked}, reason=reason,
         )
-        ProductionInput.objects.create(tenant_id=tenant_id, run=run, lot=lot, quantity=qty, movement=movement)
+        ProductionInput.objects.create(tenant_id=tenant_id, run=run, lot=lot, quantity=qty, movement=movement,
+                                       returned_quantity=returned)
         lots.link_lots(tenant_id=tenant_id, user=user, parent=lot, child=output_lot)
 
     record_audit(tenant_id=tenant_id, user=user, action="create", entity=run, new_values=_run_values(run))

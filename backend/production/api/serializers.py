@@ -37,6 +37,10 @@ class ShiftLabelMixin(serializers.Serializer):
 class RunInputWriteSerializer(serializers.Serializer):
     lot = serializers.UUIDField()
     quantity = serializers.DecimalField(max_digits=15, decimal_places=3, help_text="Unité de base du lot (kg...)")
+    returned_quantity = serializers.DecimalField(
+        max_digits=15, decimal_places=3, required=False, allow_null=True, min_value=0,
+        help_text="Sorti avec le reste puis remis en stock de mûrissement (pas assez mûr). Reste dans le lot.",
+    )
 
 
 class RunCreateSerializer(serializers.Serializer):
@@ -72,6 +76,7 @@ class RunInputSerializer(serializers.Serializer):
     organic_status = serializers.CharField(source="lot.organic_status")
     parcel_code = serializers.CharField(source="lot.parcel.code", default=None)
     quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
+    returned_quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
 
 
 class RunSerializer(ShiftLabelMixin):

@@ -69,6 +69,7 @@ type Options = {
   cancel_reasons: Option[];
   shifts: Option[];
   current_shift: string;
+  ripening_return: boolean;
 };
 // Equipements proposes pour chaque etape (les equipements « Autre » sont toujours proposes).
 const STEP_EQUIPMENT: Record<string, string[]> = {
@@ -89,7 +90,7 @@ const STEP_EQUIPMENT: Record<string, string[]> = {
 };
 const big = { fontSize: "1.1em", padding: "10px 14px", minHeight: 44 };
 
-type InputRow = { lot: string; quantity: string };
+type InputRow = { lot: string; quantity: string; returned?: string };
 
 function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run) => void }) {
   const [step, setStep] = useState("");
@@ -147,7 +148,9 @@ function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run)
     const payload: Record<string, unknown> = {
       step,
       equipment: equipmentId || null,
-      inputs: rows.filter((r) => r.lot).map((r) => ({ lot: r.lot, quantity: String(num(r.quantity)) })),
+      inputs: rows
+        .filter((r) => r.lot)
+        .map((r) => ({ lot: r.lot, quantity: String(num(r.quantity)), ...(num(r.returned || "") > 0 ? { returned_quantity: String(num(r.returned || "")) } : {}) })),
       output_article: articleId,
       output_quantity: String(num(outQty)),
       output_unit: outUnit,
@@ -305,6 +308,19 @@ function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run)
                       </button>
                       <OrganicBadge status={lot.organic_status} />
                       <FefoBadge lot={lot} />
+                      {options.ripening_return && lot.article_type !== "emballage" && (
+                        <label title="Fruits sortis avec le reste puis remis en mûrissement : ils restent dans le lot.">
+                          Retour en mûrissement{" "}
+                          <input
+                            aria-label="Retour en stock de mûrissement"
+                            value={r.returned || ""}
+                            onChange={(e) => setRow(i, { returned: e.target.value })}
+                            inputMode="decimal"
+                            style={{ ...big, width: 90 }}
+                          />{" "}
+                          {withUnit(2, lot.base_unit).replace(/^2 /, "")}
+                        </label>
+                      )}
                     </>
                   )}
                   {(() => {
@@ -559,6 +575,7 @@ export default function Production() {
                   {r.inputs.map((i) => (
                     <div key={i.lot_code}>
                       {i.lot_code} : {withUnit(i.quantity, i.base_unit)}
+                      {Number(i.returned_quantity || 0) > 0 && <small> (retour mûrissement {withUnit(i.returned_quantity || 0, i.base_unit)})</small>}
                     </div>
                   ))}
                 </td>

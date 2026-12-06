@@ -78,6 +78,7 @@ const NAV: NavItem[] = [
   { href: "/tracabilite", icon: "scan-search", label: "Traçabilité", hint: "Recherche amont et aval", roles: ["admin", "qualite", "production", "lecture"] },
   { href: "/receptions", icon: "truck", label: "Réceptions", hint: "Enregistrer une livraison", roles: ["admin", "qualite", "production", "operateur"] },
   { href: "/production", icon: "factory", label: "Production", hint: "Déclarer une étape (mûrissement, séchage, cartons, palette)", roles: ["admin", "production", "operateur"] },
+  { href: "/four", icon: "thermometer", label: "Fiche four", hint: "Chariots, claies, température et humidité", roles: ["admin", "production", "operateur", "qualite", "lecture"], module: "releves_sechoir" },
   { href: "/actions", icon: "list-checks", label: "Actions", hint: "Alertes et actions : qui fait quoi, pour quand" },
   { href: "/arrets", icon: "circle-pause", label: "Arrêts de ligne", hint: "Séchoir ou ligne à l'arrêt : cause, durée, planifié ou non" },
   { href: "/passation", icon: "calendar-clock", label: "Passation", hint: "Consignes d'une équipe à la suivante, avec le résumé du poste" },

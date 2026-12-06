@@ -430,6 +430,11 @@ const PATHS = {
       <line x1="12" x2="12" y1="17" y2="21" />
     </>
   ),
+  "thermometer": (
+    <>
+      <path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

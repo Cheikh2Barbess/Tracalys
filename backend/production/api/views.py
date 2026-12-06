@@ -33,6 +33,9 @@ from production.api.serializers import (
     StepSettingSerializer,
     StepTotalSerializer,
     StopCancelSerializer,
+    TrolleyLoadSerializer,
+    TrolleySerializer,
+    TrolleyUnloadSerializer,
     StopCreateSerializer,
     StopEndSerializer,
     StopSerializer,
@@ -419,6 +422,96 @@ class StopCancelView(TenantAPIView):
         services.cancel_stop(tenant_id=request.user.tenant_id, user=request.user, stop_id=stop.id,
                              **serializer.validated_data)
         return Response(StopSerializer(selectors.stop_or_404(stop_id=pk)).data)
+
+
+# Fiche four ---------------------------------------------------------------------------------------------------
+
+
+class TrolleyListView(TenantAPIView):
+    """Fiche four du jour (chariots entres ce jour-la ou encore dedans). Saisie : Admin, Production, Operateur."""
+
+    permission_classes = [IsAuthenticated, ProductionPermission]
+
+    @extend_schema(responses={200: TrolleySerializer(many=True)},
+                   parameters=[OpenApiParameter("day", str, description="Jour AAAA-MM-JJ (defaut aujourd'hui)"),
+                               OpenApiParameter("equipment", str), OpenApiParameter("lot", str)])
+    def get(self, request):
+        p = request.query_params
+        try:
+            day = datetime.date.fromisoformat(p["day"]) if p.get("day") else timezone.localdate()
+            for key in ("equipment", "lot"):
+                if p.get(key):
+                    uuid.UUID(p[key])
+        except ValueError:
+            raise ValidationError({"day": ["Date ou identifiant invalide."]})
+        found = selectors.trolleys(user=request.user, day=None if p.get("lot") else day,
+                                   equipment_id=p.get("equipment"), lot_id=p.get("lot"))
+        return Response(TrolleySerializer(found[:500], many=True).data)
+
+    @extend_schema(request=TrolleyLoadSerializer, responses={201: TrolleySerializer})
+    def post(self, request):
+        serializer = TrolleyLoadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        equipment = Equipment.objects.filter(pk=data.pop("equipment")).first()
+        lot = Lot.objects.select_related("article").filter(pk=data.pop("lot")).first()
+        if equipment is None or lot is None:
+            raise ValidationError({"equipment" if equipment is None else "lot": ["Introuvable."]})
+        trolley = services.load_trolley(tenant_id=request.user.tenant_id, user=request.user, equipment=equipment,
+                                        lot=lot, **data)
+        return Response(TrolleySerializer(selectors.trolley_or_404(trolley_id=trolley.id, user=request.user)).data,
+                        status=status.HTTP_201_CREATED)
+
+
+class TrolleyOptionsView(TenantAPIView):
+    permission_classes = [IsAuthenticated, ProductionPermission]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        dryers = on_user_site(selectors.equipment_list(active=True), request.user).filter(
+            equipment_type=Equipment.Type.SECHOIR)
+        lots = on_user_site(Lot.objects.filter(status=Lot.Status.DISPONIBLE).exclude(
+            article__article_type=Article.Type.EMBALLAGE).select_related("article").order_by("-created_at"),
+            request.user)[:300]
+        open_rows = selectors.trolleys(user=request.user, open_only=True)
+        inside = {}
+        for t in open_rows:
+            inside.setdefault(str(t.equipment_id), t.lot.article.name)
+        return Response({
+            "dryers": [{**EquipmentSerializer(d).data, "inside_article": inside.get(str(d.id))} for d in dryers],
+            "lots": [{"id": str(lot.id), "code": lot.code, "article_id": str(lot.article_id),
+                      "article_name": lot.article.name, "organic_status": lot.organic_status} for lot in lots],
+            "cancel_reasons": lot_reasons.as_options(reasons.TROLLEY_CANCEL),
+            "late_reasons": lot_reasons.as_options(lot_reasons.LATE_ENTRY),
+        })
+
+
+class TrolleyUnloadView(TenantAPIView):
+    permission_classes = [IsAuthenticated, ProductionPermission]
+
+    @extend_schema(request=TrolleyUnloadSerializer, responses={200: TrolleySerializer})
+    def post(self, request, pk):
+        trolley = selectors.trolley_or_404(trolley_id=pk, user=request.user)
+        serializer = TrolleyUnloadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.unload_trolley(tenant_id=request.user.tenant_id, user=request.user, trolley_id=trolley.id,
+                                **serializer.validated_data)
+        return Response(TrolleySerializer(selectors.trolley_or_404(trolley_id=pk, user=request.user)).data)
+
+
+class TrolleyCancelView(TenantAPIView):
+    """Annuler un chariot saisi par erreur : un responsable (Admin, Production)."""
+
+    permission_classes = [IsAuthenticated, RunCancelPermission]
+
+    @extend_schema(request=StopCancelSerializer, responses={200: TrolleySerializer})
+    def post(self, request, pk):
+        trolley = selectors.trolley_or_404(trolley_id=pk, user=request.user)
+        serializer = StopCancelSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.cancel_trolley(tenant_id=request.user.tenant_id, user=request.user, trolley_id=trolley.id,
+                                **serializer.validated_data)
+        return Response(TrolleySerializer(selectors.trolley_or_404(trolley_id=pk, user=request.user)).data)
 
 
 # Postes et passation ------------------------------------------------------------------------------------------

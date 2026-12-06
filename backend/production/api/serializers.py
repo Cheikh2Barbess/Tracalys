@@ -257,6 +257,68 @@ class StopSerializer(ShiftLabelMixin):
                 "reason_code": stop.cancel_reason_code, "reason": stop.cancel_reason}
 
 
+# Fiche four ---------------------------------------------------------------------------------------------------
+
+
+class TrolleyLoadSerializer(serializers.Serializer):
+    equipment = serializers.UUIDField()
+    lot = serializers.UUIDField()
+    trolley_code = serializers.CharField(max_length=20)
+    tray_count = serializers.IntegerField(min_value=1, max_value=500)
+    temp_in_c = serializers.DecimalField(max_digits=5, decimal_places=1)
+    rh_in_pct = serializers.DecimalField(max_digits=4, decimal_places=1)
+    loaded_at = serializers.DateTimeField(required=False, allow_null=True, help_text="Vide : maintenant.")
+    late_reason_code = serializers.ChoiceField(choices=list(lot_reasons.LATE_ENTRY), required=False, allow_blank=True,
+                                               default="")
+    late_comment = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class TrolleyUnloadSerializer(serializers.Serializer):
+    temp_out_c = serializers.DecimalField(max_digits=5, decimal_places=1)
+    rh_out_pct = serializers.DecimalField(max_digits=4, decimal_places=1)
+    unloaded_at = serializers.DateTimeField(required=False, allow_null=True, help_text="Vide : maintenant.")
+
+
+class TrolleySerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    equipment_id = serializers.UUIDField()
+    equipment_code = serializers.CharField(source="equipment.code")
+    equipment_name = serializers.CharField(source="equipment.name")
+    site_name = serializers.CharField(source="site.name", default=None)
+    lot_id = serializers.UUIDField()
+    lot_code = serializers.CharField(source="lot.code")
+    article_name = serializers.CharField(source="lot.article.name")
+    trolley_code = serializers.CharField()
+    tray_count = serializers.IntegerField()
+    loaded_at = serializers.DateTimeField()
+    temp_in_c = serializers.DecimalField(max_digits=5, decimal_places=1)
+    rh_in_pct = serializers.DecimalField(max_digits=4, decimal_places=1)
+    unloaded_at = serializers.DateTimeField(allow_null=True)
+    temp_out_c = serializers.DecimalField(max_digits=5, decimal_places=1, allow_null=True)
+    rh_out_pct = serializers.DecimalField(max_digits=4, decimal_places=1, allow_null=True)
+    duration_hours = serializers.SerializerMethodField()
+    username = serializers.CharField(source="user.username", default=None)
+    unloaded_by = serializers.CharField(source="unloaded_by.username", default=None)
+    late = serializers.SerializerMethodField()
+    cancelled = serializers.SerializerMethodField()
+
+    def get_duration_hours(self, t):
+        if t.unloaded_at is None:
+            return None
+        return round((t.unloaded_at - t.loaded_at).total_seconds() / 3600, 2)
+
+    def get_late(self, t):
+        return bool(t.late_reason_code)
+
+    def get_cancelled(self, t):
+        if not t.cancelled_at:
+            return None
+        from production import reasons as production_reasons
+
+        return {"at": t.cancelled_at, "by": t.cancelled_by.username if t.cancelled_by else None,
+                "reason": lot_reasons.text(production_reasons.TROLLEY_CANCEL, t.cancel_reason_code, t.cancel_comment)}
+
+
 # Postes et passation ------------------------------------------------------------------------------------------
 
 class ShiftRowSerializer(serializers.Serializer):

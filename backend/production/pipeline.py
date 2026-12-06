@@ -77,7 +77,7 @@ CATALOG = [
     _t(3, "pasteurisation"),
     _t(4, "sechage"),
     _t(4, "refroidissement"),
-    _p(4, "releves_sechoir", "Relevés de séchoir (température, humidité)", FIN_P1),
+    _m(4, "releves_sechoir", "Fiche four (chariots, claies, température et humidité)", "/four"),
     _p(4, "capteurs_sechoir", "Relevés automatiques par capteurs", "Phase 3"),
     _t(5, "tri_finition"),
     _t(5, "conditionnement"),

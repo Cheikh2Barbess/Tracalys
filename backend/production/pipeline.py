@@ -92,6 +92,7 @@ CATALOG = [
     _p(6, "analyses_labo", "Demande et résultat d'analyse par lot", AVANT_SAISON),
     _p(6, "plan_echantillonnage", "Plan d'échantillonnage", "Phase 2"),
     _m(7, "expedition", "Empotage et expédition (conteneur, plomb, COI)", "/expeditions"),
+    _m(7, "fiche_client", "Fiche de traçabilité par lot pour le client", "/expeditions"),
     _p(7, "donnees_coi", "Données du COI prêtes pour TRACES", AVANT_SAISON),
     _p(7, "documents_export", "Suivi des documents export", FIN_P1),
     _o(8, "tracabilite", "Recherche amont et aval", "/tracabilite"),

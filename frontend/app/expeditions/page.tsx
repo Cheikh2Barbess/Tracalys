@@ -49,6 +49,13 @@ export default function Expeditions() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [formKey, setFormKey] = useState(0);
+  // Option du client (ecran Pipeline) : fiche de tracabilite par lot pour le client.
+  const [sheetOn, setSheetOn] = useState(false);
+  useEffect(() => {
+    api<{ steps: { code: string; is_active: boolean }[] }[]>("production/pipeline/")
+      .then((blocks) => setSheetOn(blocks.flatMap((b) => b.steps).some((st) => st.code === "fiche_client" && st.is_active)))
+      .catch(() => setSheetOn(false));
+  }, []);
 
   const load = useCallback(() => {
     api<Options>("shipments/options/").then(setOptions).catch((e) => setError(errorText(e)));
@@ -250,6 +257,7 @@ export default function Expeditions() {
               <th>Conteneur</th>
               <th>Documents</th>
               <th>Lots</th>
+              {sheetOn && <th></th>}
             </tr>
           </thead>
           <tbody>
@@ -279,6 +287,11 @@ export default function Expeditions() {
                     </div>
                   ))}
                 </td>
+                {sheetOn && (
+                  <td>
+                    <a href={`/expeditions/fiche?id=${s.id}`}>Fiche de traçabilité</a>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

@@ -63,6 +63,20 @@ class ReportQuerySerializer(serializers.Serializer):
                                  help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
 
 
+class AuditDossierSerializer(serializers.Serializer):
+    date_from = serializers.DateField(required=False, allow_null=True, help_text="Début inclus. Défaut : 1er janvier.")
+    date_to = serializers.DateField(required=False, allow_null=True, help_text="Fin incluse. Défaut : aujourd'hui.")
+    site = serializers.UUIDField(required=False, allow_null=True,
+                                 help_text="Site (usine). Vide : toute l'entreprise. Imposé pour un utilisateur rattaché.")
+    product = serializers.UUIDField(required=False, allow_null=True, help_text="Produit (parcours). Vide : tous.")
+    lot = serializers.UUIDField(required=False, allow_null=True,
+                                help_text="Lot du test de traçabilité. Vide : dernier lot bio expédié de la période.")
+    lot_code = serializers.CharField(required=False, allow_blank=True, max_length=100,
+                                     help_text="Ou code interne ou n° de lot fournisseur du lot à tester.")
+    producers = serializers.BooleanField(required=False, default=False,
+                                         help_text="Afficher le nom des producteurs (sinon un numéro).")
+
+
 class ExportSerializer(FilterFieldsMixin):
     kind = serializers.ChoiceField(choices=["report", "tile"])
     month = serializers.CharField(required=False, allow_blank=True)

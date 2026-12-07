@@ -88,6 +88,7 @@ const NAV: NavItem[] = [
   { href: "/expeditions", icon: "ship", label: "Expéditions", hint: "Conteneur, plomb, certificat d'inspection", roles: ["admin", "production"], module: "expedition" },
   { href: "/bilan", icon: "scale", label: "Bilan matière", hint: "Rendements et écarts", roles: ["admin", "qualite", "production", "lecture"] },
   { href: "/rappel", icon: "siren", label: "Rappel", hint: "Rapport de rappel depuis un carton, une palette ou un conteneur", roles: ["admin", "qualite", "production", "lecture"] },
+  { href: "/dossier-audit", icon: "file-check", label: "Dossier d'audit", hint: "Preuves pour l'inspection bio, à imprimer en PDF", roles: ["admin", "qualite", "production", "lecture"], module: "dossier_audit" },
   { href: "/validations", icon: "stamp", label: "Validations", hint: "Déblocage, destruction, rebut, ajustement", roles: ["admin", "qualite", "production", "operateur"] },
   { href: "/journal", icon: "scroll-text", label: "Journal d'audit", hint: "Qui a fait quoi, et quand", roles: ["admin", "qualite"] },
   { href: "/utilisateurs", icon: "users", label: "Utilisateurs", hint: "Créer, modifier, désactiver", roles: ["admin"] },

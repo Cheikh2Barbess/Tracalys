@@ -43,7 +43,7 @@ class ProductionTarget(TenantModel):
 
 
 class DataExport(TenantModel):
-    """Export CSV fait depuis le tableau de bord : qui, quoi, quelle periode, combien de lignes. INSERTION SEULE.
+    """Export fait depuis le tableau de bord (CSV) ou dossier de preuves d'audit genere : qui, quoi, quelle periode, combien de lignes. INSERTION SEULE.
 
     Les donnees sortent de Tracalys : chaque sortie laisse une trace qui ne se modifie pas.
     """
@@ -51,6 +51,7 @@ class DataExport(TenantModel):
     class Kind(models.TextChoices):
         REPORT = "report", "Rapport de période"
         TILE = "tile", "Indicateur du tableau de bord"
+        DOSSIER = "dossier_audit", "Dossier de preuves d'audit"
 
     kind = models.CharField("type", max_length=20, choices=Kind.choices)
     params = models.JSONField("paramètres", default=dict)

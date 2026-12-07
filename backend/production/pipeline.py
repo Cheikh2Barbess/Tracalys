@@ -97,6 +97,7 @@ CATALOG = [
     _p(7, "documents_export", "Suivi des documents export", FIN_P1),
     _o(8, "tracabilite", "Recherche amont et aval", "/tracabilite"),
     _o(8, "rappel", "Rapport de rappel", "/rappel"),
+    _m(8, "dossier_audit", "Dossier de preuves d'audit (certification bio)", "/dossier-audit"),
     _p(8, "blocage_groupe", "Blocage groupé du périmètre de rappel", AVANT_SAISON),
     _p(8, "reclamation_arrivee", "Réclamation ou refus à l'arrivée", FIN_P1),
 ]

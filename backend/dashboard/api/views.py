@@ -9,8 +9,10 @@ from core.api import TenantAPIView
 from catalog.models import Article
 from dashboard import reasons as target_reasons
 from dashboard import filters as dashboard_filters
+from dashboard import dossier_selectors
 from dashboard import gap_selectors, product_selectors, report_selectors, selectors, services, stock_selectors
 from dashboard.api.serializers import (
+    AuditDossierSerializer,
     DashboardQuerySerializer,
     ExportSerializer,
     GapQuerySerializer,
@@ -27,6 +29,7 @@ from dashboard.api.serializers import (
     ThresholdWriteSerializer,
 )
 from dashboard.indicators import THRESHOLDS, status_for
+from production.pipeline import require_module
 from tenants.permissions import IsTenantAdmin, has_role
 from tenants.models import User
 
@@ -250,6 +253,48 @@ class ReportView(TenantAPIView):
         site = selectors.site_scope(request.user, query.validated_data.get("site"))
         return Response(report_selectors.monthly_report(user=request.user, month=query.validated_data.get("month"),
                                                         site=site))
+
+
+class AuditDossierOptionsView(TenantAPIView):
+    """Choix de l'ecran Dossier de preuves d'audit : produits et sites visibles."""
+
+    permission_classes = [GapPermission]
+
+    def get(self, request):
+        require_module("dossier_audit")
+        return Response(dossier_selectors.dossier_options(request.user))
+
+
+class AuditDossierView(TenantAPIView):
+    """Dossier de preuves d'audit (certification bio), a imprimer en PDF. Chaque generation est enregistree et
+    journalisee (qui, quelle periode, quel perimetre). Pas pour l'operateur. Module activable par client."""
+
+    permission_classes = [GapPermission]
+
+    @extend_schema(request=AuditDossierSerializer, responses={200: dict})
+    def post(self, request):
+        require_module("dossier_audit")
+        s = AuditDossierSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        site = selectors.site_scope(request.user, d.get("site"))
+        product = dossier_selectors.resolve_product(d.get("product"))
+        start_day, end_day, start, end = dossier_selectors.parse_period(d.get("date_from"), d.get("date_to"))
+        scope = dossier_selectors.Scope(start_day=start_day, end_day=end_day, start=start, end=end, site=site,
+                                        product=product, with_producers=d.get("producers", False))
+        lot_id = d.get("lot") or dossier_selectors.lot_id_from_code(d.get("lot_code"))
+        dossier = dossier_selectors.audit_dossier(user=request.user, scope=scope, lot_id=lot_id)
+        trace = next(x for x in dossier["sections"] if x["code"] == "tracabilite")
+        params = {"from": dossier["from"], "to": dossier["to"], "producers": scope.with_producers}
+        if site is not None:
+            params["site"] = str(site.id)
+        if product is not None:
+            params["product"] = str(product.id)
+        if trace.get("lot"):
+            params["lot"] = trace["lot"]["code"]
+        services.record_export(tenant_id=request.user.tenant_id, user=request.user, kind="dossier_audit",
+                               params=params, row_count=dossier_selectors.row_count(dossier))
+        return Response(dossier)
 
 
 class ExportView(TenantAPIView):

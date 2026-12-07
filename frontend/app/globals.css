@@ -1259,3 +1259,36 @@ form label { max-width: 100%; min-width: 0; }
 .overlay-details > :has(th:nth-child(6)) {
   grid-column: 1 / -1;
 }
+
+/* Dossier de preuves d'audit : page de garde, une section par page a l'impression, chiffres cles en grille. */
+.dossier-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; align-items: end; }
+.dossier-form label { display: grid; gap: 4px; }
+.dossier-form label.check { display: flex; gap: 8px; align-items: center; }
+.dossier-cover h1 { font-size: 2rem; margin: 4px 0 8px; }
+.dossier-cover h2 { margin-top: 20px; }
+.dossier-warning { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.dossier-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 12px 0; }
+.dossier-facts div { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.dossier-facts dt { font-size: 0.8rem; color: var(--muted); }
+.dossier-facts dd { margin: 2px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.dossier-chart { margin: 12px 0; }
+.dossier-chart figcaption { font-weight: 600; margin-bottom: 6px; }
+.dossier-missing { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: var(--radius); }
+.dossier-missing ul { margin: 6px 0 0; }
+@media print {
+  .dossier-section { break-before: page; break-inside: auto; }
+  .dossier .report-table { break-inside: auto; }
+  .dossier .report-table thead { display: table-header-group; }
+  .dossier .report-table tr { break-inside: avoid; }
+  .dossier { font-size: 9.5pt; }
+  .dossier-facts { grid-template-columns: repeat(4, 1fr); }
+  .dossier-chart { break-inside: avoid; }
+}
+.dossier .report-table td { white-space: nowrap; }
+.dossier .report-table td:first-child { white-space: normal; min-width: 14em; }
+@media print { .dossier-missing { break-inside: avoid; break-before: avoid; } }
+.dossier .report-table th { white-space: normal; }
+@media print {
+  .dossier .report-table th, .dossier .report-table td { padding: 4px 5px; font-size: 8.5pt; }
+  .dossier .report-table td:first-child { min-width: 11em; }
+}

@@ -107,6 +107,9 @@ QUALITY_CRITERIA = {
 QUALITY_OPTION_CRITERIA = ("aw", "ph", "durete")
 QUALITY_BLOCK = "controle_qualite_non_conforme"
 BLOCK_AUTO[QUALITY_BLOCK] = "Contrôle qualité non conforme"
+# Analyse de laboratoire non conforme (app labo, 08/12/2026).
+LAB_BLOCK = "analyse_labo_non_conforme"
+BLOCK_AUTO[LAB_BLOCK] = "Analyse de laboratoire non conforme"
 
 ALL_APPROVAL_CODES = sorted({code for codes in APPROVAL.values() for code in codes})
 

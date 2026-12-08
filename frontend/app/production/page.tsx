@@ -70,6 +70,9 @@ type Options = {
   shifts: Option[];
   current_shift: string;
   ripening_return: boolean;
+  // Fruits frais export : calibres proposes a l'etape de calibrage. Conditionnement : colis et sachets (option).
+  calibers: { id: string; label: string }[];
+  package_counts: boolean;
 };
 // Equipements proposes pour chaque etape (les equipements « Autre » sont toujours proposes).
 const STEP_EQUIPMENT: Record<string, string[]> = {
@@ -85,6 +88,7 @@ const STEP_EQUIPMENT: Record<string, string[]> = {
   sechage: ["sechoir"],
   refroidissement: ["sechoir"],
   tri_finition: ["tri"],
+  calibrage: ["tri", "conditionnement"],
   conditionnement: ["conditionnement"],
   palettisation: ["conditionnement"],
 };
@@ -158,6 +162,13 @@ function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run)
     };
     if (siteId) payload.site = siteId;
     if (shift) payload.shift = shift;
+    if (step === "calibrage") payload.caliber = form.get("caliber") || null;
+    if (step === "conditionnement" && options.package_counts) {
+      const packages = String(form.get("package_count") || "").trim();
+      const bags = String(form.get("bag_count") || "").trim();
+      if (packages) payload.package_count = Number(packages);
+      if (bags) payload.bag_count = Number(bags);
+    }
     if (num(waste) > 0) {
       payload.waste_quantity = String(num(waste));
       payload.waste_code = form.get("waste_code");
@@ -392,6 +403,34 @@ function DeclareForm({ options, onDone }: { options: Options; onDone: (run: Run)
               </>
             )}
           </div>
+          {article && step === "calibrage" && (
+            <label style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+              <strong>Calibre</strong>
+              <select name="caliber" required defaultValue="" style={big}>
+                <option value="" disabled>
+                  (choisir)
+                </option>
+                {options.calibers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              {options.calibers.length === 0 && <small>Ajoutez vos calibres dans Référentiels, listes de choix.</small>}
+            </label>
+          )}
+          {article && step === "conditionnement" && options.package_counts && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+              <strong>Colis et sachets</strong>
+              <label>
+                Colis <input name="package_count" inputMode="numeric" pattern="[0-9]*" style={{ ...big, width: 80 }} />
+              </label>
+              <label>
+                Sachets <input name="bag_count" inputMode="numeric" pattern="[0-9]*" style={{ ...big, width: 80 }} />
+              </label>
+              <small style={{ color: "var(--muted)" }}>Facultatif. Repris au registre de production.</small>
+            </div>
+          )}
           {article && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
               <strong>5. Déchets écartés</strong>
@@ -583,6 +622,13 @@ export default function Production() {
                   <strong>{r.output_lot_code}</strong> <OrganicBadge status={r.organic_status} />
                   <br />
                   {withUnit(r.output_quantity, r.base_unit)} {r.output_article_name}
+                  {r.caliber_label && <small> · calibre {r.caliber_label}</small>}
+                  {(r.package_count || r.bag_count) && (
+                    <small>
+                      {" "}
+                      · {r.package_count ?? "?"} colis, {r.bag_count ?? "?"} sachets
+                    </small>
+                  )}
                 </td>
                 <td>
                   <YieldCell run={r} />

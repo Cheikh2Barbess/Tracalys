@@ -1,7 +1,9 @@
 import datetime
 import uuid
+from decimal import Decimal
 
 from django.db.models import Prefetch
+from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
@@ -9,15 +11,18 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from catalog.models import Article, UnitConversion
+from catalog.models import Article, ListValue, UnitConversion
 from core.sites import check_user_site, on_user_site, site_options
 from core.api import TenantAPIView
 from lots import reasons as lot_reasons
 from lots import selectors as lot_selectors
 from lots.models import Lot
-from production.pipeline import module_active
+from dashboard import services as dashboard_services
+from dashboard.models import DataExport
+from production.pipeline import module_active, require_module
 from production import reasons, selectors, services
 from production.api.serializers import (
+    RegisterFilterSerializer,
     AvailableLotSerializer,
     HandoverCreateSerializer,
     HandoverSerializer,
@@ -129,6 +134,10 @@ class RunListView(TenantAPIView):
         equipment = Equipment.objects.filter(pk=equipment_id).first() if equipment_id else None
         if equipment_id and equipment is None:
             raise ValidationError({"equipment": ["Introuvable."]})
+        caliber_id = data.pop("caliber", None)
+        caliber = ListValue.objects.filter(pk=caliber_id).first() if caliber_id else None
+        if caliber_id and caliber is None:
+            raise ValidationError({"caliber": ["Introuvable."]})
         rows = data.pop("inputs")
         found = {lot.id: lot for lot in Lot.objects.select_related("article").filter(pk__in=[r["lot"] for r in rows])}
         if len(found) != len({r["lot"] for r in rows}):
@@ -137,7 +146,7 @@ class RunListView(TenantAPIView):
             tenant_id=request.user.tenant_id, user=request.user, output_article=article, equipment=equipment,
             site=_site(data.pop("site", None)), inputs=[(found[r["lot"]], r["quantity"]) for r in rows],
             returns={r["lot"]: r["returned_quantity"] for r in rows if r.get("returned_quantity")},
-            output_unit=data.pop("output_unit") or None, **data,
+            output_unit=data.pop("output_unit") or None, caliber=caliber, **data,
         )
         return Response(RunSerializer(selectors.decorate(selectors.run_or_404(run_id=run.id))).data,
                         status=status.HTTP_201_CREATED)
@@ -211,6 +220,10 @@ class ProductionOptionsView(TenantAPIView):
             "cancel_reasons": lot_reasons.as_options(reasons.RUN_CANCEL),
             # Option du client (ecran Pipeline) : saisie du retour en stock de murissement par lot consomme.
             "ripening_return": module_active("retour_murissement"),
+            # Fruits frais export : calibres proposes au calibrage. Conditionnement : colis et sachets (option).
+            "calibers": [{"id": str(v.id), "label": v.label} for v in
+                         ListValue.objects.filter(list_code=ListValue.List.CALIBRE, is_active=True).order_by("label")],
+            "package_counts": module_active("colis_sachets"),
             **_shift_options(),
         })
 
@@ -624,3 +637,61 @@ class HandoverAckView(TenantAPIView):
         handover = selectors.handover_or_404(handover_id=pk, user=request.user)
         services.acknowledge_handover(tenant_id=request.user.tenant_id, user=request.user, handover_id=handover.id)
         return Response(HandoverSerializer(selectors.handover_or_404(handover_id=pk)).data)
+
+
+# Registre de production ------------------------------------------------------------------------------------------
+
+
+def _plain(value):
+    """Decimaux en texte (comme les serializers DRF), pour ne pas perdre la precision en JSON."""
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    if isinstance(value, Decimal):
+        return str(value)
+    return value
+
+
+def _register(request, data):
+    require_module("registre_production")
+    query = RegisterFilterSerializer(data=data)
+    query.is_valid(raise_exception=True)
+    f = query.validated_data
+    site_id = f.get("site")
+    if request.user.site_id:
+        check_user_site(request.user, site_id or request.user.site_id)
+        site_id = request.user.site_id
+    rows, totals = selectors.production_register(date_from=f.get("date_from"), date_to=f.get("date_to"),
+                                                 site_id=site_id)
+    params = {k: str(v) for k, v in f.items() if v}
+    if site_id:
+        params["site"] = str(site_id)
+    return rows, totals, params
+
+
+class RegisterView(TenantAPIView):
+    """Registre de production : une ligne par lot fini (lot matiere, volumes, ecart, colis, sachets)."""
+
+    permission_classes = [IsAuthenticated, MaterialBalancePermission]
+
+    @extend_schema(parameters=[RegisterFilterSerializer], responses={200: dict})
+    def get(self, request):
+        rows, totals, _ = _register(request, request.query_params)
+        return Response(_plain({"rows": rows, "totals": totals, "sites": site_options(request.user)}))
+
+
+class RegisterExportView(TenantAPIView):
+    """Export CSV du registre, enregistre et journalise comme les autres exports."""
+
+    permission_classes = [IsAuthenticated, MaterialBalancePermission]
+
+    @extend_schema(request=RegisterFilterSerializer, responses={200: str})
+    def post(self, request):
+        rows, totals, params = _register(request, request.data)
+        text = selectors.register_csv(rows, totals)
+        dashboard_services.record_export(tenant_id=request.user.tenant_id, user=request.user,
+                                         kind=DataExport.Kind.REGISTRE, params=params, row_count=len(rows))
+        response = HttpResponse(text, content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="tracalys-registre-production.csv"'
+        return response

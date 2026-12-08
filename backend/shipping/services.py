@@ -10,7 +10,8 @@ from events.services import publish_event
 from lots import selectors as lot_selectors
 from lots import services as lots
 from lots.models import Movement
-from production.pipeline import require_module
+from labo import selectors as lab_selectors
+from production.pipeline import module_active, require_module
 from shipping.models import Shipment, ShipmentLine
 
 # Format ISO 6346 : 3 lettres du proprietaire, 1 lettre de categorie, 6 chiffres et 1 chiffre de controle.
@@ -83,6 +84,8 @@ def create_shipment(*, tenant_id, user, customer, lines, shipped_at=None, contai
     shipped_at, late_reason_code, late_comment = lots.check_entry_time(shipped_at, late_reason_code, late_comment,
                                                                        field="shipped_at")
     site = lots.default_site(site, user)
+    # Option du client : resultats du labo avant le depart du conteneur (reponse du pilote, 08/12/2026).
+    lab_required = module_active("labo_avant_expedition")
     for lot, _, _ in lines:
         if site is not None and lot.site_id and lot.site_id != site.id:
             raise ValidationError({"lines": [
@@ -91,6 +94,10 @@ def create_shipment(*, tenant_id, user, customer, lines, shipped_at=None, contai
         ok, why = lot_selectors.quality_clearance(lot)
         if not ok:
             raise ValidationError({"lines": [why]})
+        if lab_required:
+            ok, why = lab_selectors.lab_clearance(lot)
+            if not ok:
+                raise ValidationError({"lines": [why]})
     shipment = Shipment.objects.create(
         tenant_id=tenant_id, customer=customer, site=site, shipped_at=shipped_at, container_number=container_number,
         seal_number=seal_number.strip(), export_document_ref=export_document_ref.strip(),

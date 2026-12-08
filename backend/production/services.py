@@ -115,16 +115,69 @@ def _run_values(run):
         "started_at": run.started_at.isoformat(), "ended_at": run.ended_at.isoformat(),
         "late_reason_code": run.late_reason_code, "shift_code": run.shift_code,
         "returned_to_ripening": {str(i.lot_id): str(i.returned_quantity) for i in run.inputs.all() if i.returned_quantity},
+        **({"package_count": run.package_count} if run.package_count is not None else {}),
+        **({"bag_count": run.bag_count} if run.bag_count is not None else {}),
     }
+
+
+def _packaging_errors(step, caliber, package_count, bag_count):
+    """Calibre (calibrage) et nombres de colis et de sachets (conditionnement, option « colis_sachets »)."""
+    from catalog.models import ListValue
+    from production.pipeline import module_active
+
+    errors = {}
+    if step == ProductionRun.Step.CALIBRAGE:
+        if caliber is None:
+            errors["caliber"] = ["Choisissez le calibre (liste « Calibre » des référentiels)."]
+        elif caliber.list_code != ListValue.List.CALIBRE or not caliber.is_active:
+            errors["caliber"] = ["Choisissez un calibre actif de la liste."]
+    elif caliber is not None:
+        errors["caliber"] = ["Le calibre se choisit à l'étape de calibrage."]
+    if package_count is not None or bag_count is not None:
+        if step != ProductionRun.Step.CONDITIONNEMENT:
+            errors["package_count"] = ["Colis et sachets se comptent au conditionnement."]
+        elif not module_active("colis_sachets"):
+            errors["package_count"] = ["« Nombre de colis et de sachets » est désactivé pour votre entreprise "
+                                       "(écran Pipeline)."]
+        elif (package_count is not None and package_count < 1) or (bag_count is not None and bag_count < 1):
+            errors["package_count"] = ["Au moins 1 colis et 1 sachet, ou laissez vide."]
+        elif package_count is not None and bag_count is not None and bag_count < package_count:
+            errors["bag_count"] = ["Moins de sachets que de colis : vérifiez les comptes."]
+    return errors
+
+
+def _check_no_mixing(input_lots):
+    """Option « sans_melange » : tous les lots consommes (hors emballages) viennent du meme lot de reception.
+
+    Reponse du pilote (08/12/2026) : les fruits de producteurs differents ne sont jamais melanges. Le registre de
+    production montre un seul lot matiere par lot fini."""
+    from production.pipeline import module_active
+
+    if not module_active("sans_melange"):
+        return
+    matter = [lot for lot in input_lots if lot.article.article_type != Article.Type.EMBALLAGE]
+    roots = lots.selectors.root_lot_ids([lot.id for lot in matter])
+    origins = set().union(*roots.values()) if roots else set()
+    if len(origins) > 1:
+        codes = sorted(Lot.objects.filter(pk__in=origins).values_list("code", flat=True))
+        raise ValidationError({"inputs": [
+            f"Mélange interdit (réglage de votre entreprise) : ces lots viennent de plusieurs lots de réception "
+            f"({', '.join(codes)}). Déclarez une étape par lot de réception."
+        ]})
 
 
 @transaction.atomic
 def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantity, output_unit=None, equipment=None,
                 site=None, started_at=None, ended_at=None, waste_quantity=None, waste_code="", waste_comment="",
-                date_type="", expiry_date=None, late_reason_code="", late_comment="", shift="", returns=None):
+                date_type="", expiry_date=None, late_reason_code="", late_comment="", shift="", returns=None,
+                caliber=None, package_count=None, bag_count=None):
     """Declare une etape. `inputs` = liste de (lot, quantite en unite de base du lot). `shift` : code du poste,
     vide = le poste actif qui contient le debut. `returns` = {lot_id: quantite remise en stock de murissement}
-    (sortie du lot avec le reste, pas assez mure : elle reste dans le lot, seule la quantite consommee sort)."""
+    (sortie du lot avec le reste, pas assez mure : elle reste dans le lot, seule la quantite consommee sort).
+
+    `caliber` : calibre (liste « calibre »), obligatoire au calibrage des fruits frais, interdit ailleurs. Hors
+    calibrage, le lot produit herite du calibre commun de ses lots consommes.
+    `package_count`, `bag_count` : nombre de colis et de sachets, au conditionnement seulement (option du client)."""
     returns = {k: v for k, v in (returns or {}).items() if v}
     errors = {}
     if step not in ProductionRun.Step.values:
@@ -153,6 +206,7 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
             errors["inputs"] = ["Retour en mûrissement : quantité positive, 3 décimales au maximum."]
         elif set(returns) - set(lot_ids):
             errors["inputs"] = ["Un retour en mûrissement porte sur un lot consommé par cette déclaration."]
+    errors.update(_packaging_errors(step, caliber, package_count, bag_count))
     if not errors:
         errors = _route_errors(step, inputs, output_article)
     if errors:
@@ -187,6 +241,11 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
                 f"Le lot {lot.code} est à {lot.site.name}, pas à {site.name} : transférez-le d'abord."
             ]})
     status = output_organic_status([lot for lot, _ in locked])
+    _check_no_mixing([lot for lot, _ in locked])
+    if step != ProductionRun.Step.CALIBRAGE:
+        matter = [lot for lot, _ in locked if lot.article.article_type != Article.Type.EMBALLAGE]
+        same = matter and len({lot.caliber_id for lot in matter}) == 1
+        caliber = matter[0].caliber if same else None
 
     mass_in = sum((qty for lot, qty in locked if counts_in_balance(lot, output_article)), Decimal("0"))
     if mass_in and output_base > mass_in:
@@ -212,7 +271,7 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
         tenant_id=tenant_id, user=user, article=output_article, quantity=output_base,
         entry_type=Movement.Type.PRODUCTION, date_type=date_type or "", expiry_date=expiry_date,
         occurred_at=ended_at, organic_status=status, site=site, late_reason_code=late_reason_code,
-        late_comment=late_comment,
+        late_comment=late_comment, caliber=caliber,
     )
     run = ProductionRun.objects.create(
         tenant_id=tenant_id, step=step, equipment=equipment, site=site, output_lot=output_lot,
@@ -220,6 +279,7 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
         waste_comment=waste_comment, yield_min_pct=output_article.yield_min_pct,
         yield_max_pct=output_article.yield_max_pct, started_at=started_at, ended_at=ended_at, user=user,
         late_reason_code=late_reason_code, late_comment=late_comment, shift_code=shift,
+        package_count=package_count, bag_count=bag_count,
     )
     for lot, qty in locked:
         returned = returns.get(lot.id, Decimal("0"))

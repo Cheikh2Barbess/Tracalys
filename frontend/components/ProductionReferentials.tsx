@@ -655,7 +655,7 @@ export function RouteSection() {
 }
 
 // Listes de choix de l'entreprise (regle du projet : listes codees plutot que texte libre).
-// Varietes : par article (Kent, Amelie, Brooks pour la mangue). Transporteurs : liste simple.
+// Varietes : par article (Kent, Amelie, Brooks pour la mangue). Transporteurs, calibres et laboratoires : listes simples.
 type ListValue = { id: string; list_code: string; label: string; article: string | null; article_code: string | null; article_name: string | null; is_active: boolean };
 type ArticleOption = { id: string; code: string; name: string; article_type: string };
 
@@ -702,7 +702,7 @@ export function ListValueSection() {
     <section>
       <h2>Listes de choix</h2>
       <p style={{ color: "var(--muted)" }}>
-        Valeurs proposées à la réception. Une valeur déjà utilisée ne se supprime pas : désactivez-la.
+        Valeurs proposées à la réception, au calibrage et aux analyses. Une valeur déjà utilisée ne se supprime pas : désactivez-la.
       </p>
       <p>
         <label>
@@ -710,6 +710,8 @@ export function ListValueSection() {
           <select value={listCode} onChange={(e) => setListCode(e.target.value)}>
             <option value="variete">Variétés (par article)</option>
             <option value="transporteur">Transporteurs</option>
+            <option value="calibre">Calibres (fruits frais)</option>
+            <option value="laboratoire">Laboratoires d&apos;analyses</option>
           </select>
         </label>
       </p>
@@ -730,7 +732,7 @@ export function ListValueSection() {
           </label>
         )}
         <label>
-          {listCode === "variete" ? "Variété" : "Transporteur"} <input name="label" required maxLength={100} />
+          {{ variete: "Variété", transporteur: "Transporteur", calibre: "Calibre", laboratoire: "Laboratoire" }[listCode] || "Valeur"} <input name="label" required maxLength={100} />
         </label>
         <button type="submit">Ajouter</button>
       </form>

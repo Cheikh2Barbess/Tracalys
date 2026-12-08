@@ -90,6 +90,20 @@ def _related_lot_ids(origin_ids, direction):
         return {row[0]: row[1] for row in cursor.fetchall()}
 
 
+def root_lot_ids(lot_ids):
+    """Lots de depart (sans parent : receptions, le plus souvent) de chacun de ces lots. {lot_id: {racines}}.
+    Un lot sans parent est sa propre racine."""
+    result = {}
+    for lot_id in lot_ids:
+        ancestors = set(_related_lot_ids([lot_id], "up"))
+        if not ancestors:
+            result[lot_id] = {lot_id}
+            continue
+        with_parents = set(LotLink.objects.filter(child_lot_id__in=ancestors).values_list("child_lot_id", flat=True))
+        result[lot_id] = ancestors - with_parents
+    return result
+
+
 def downstream(*, origins):
     """US-14 : lots produits a partir des lots d'origine, puis expeditions (clients, quantites, dates)."""
     depths = _related_lot_ids([o.id for o in origins], "down")

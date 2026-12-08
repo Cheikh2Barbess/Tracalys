@@ -45,6 +45,7 @@ from catalog.selectors import allergen_codes
 from core.management.checks import ensure_database_migrated
 from core.tenancy import tenant_context
 from dashboard import services as dashboard
+from labo import services as lab_services
 from lots import services
 from lots.models import Movement
 from lots.reasons import QUALITY_CRITERIA
@@ -450,6 +451,11 @@ class Demo:
             catalog.create_list_value(tenant_id=t, user=u, list_code="transporteur", label=label)
             for label in ("Transports Savane (démo)", "Logistique du Nord (démo)")
         ]
+        # Calibres des fruits frais export et laboratoire d'analyses (fictif).
+        for label in ("6", "7", "8", "9", "10", "12"):
+            catalog.create_list_value(tenant_id=t, user=u, list_code="calibre", label=label)
+        self.lab = catalog.create_list_value(tenant_id=t, user=u, list_code="laboratoire",
+                                             label="Laboratoire d'analyses (démo)")
         p["emballages"] = catalog.create_partner(
             tenant_id=t, user=u, name="Emballages Lagunaires (démo)", is_supplier=True, city="Abidjan",
             address="Zone industrielle de Yopougon, Abidjan",
@@ -547,13 +553,14 @@ class Demo:
                                       unloaded_at=at)
 
     def _run(self, step, equipment, inputs, article, quantity, start, end, unit=None, waste=None, user=None,
-             late=None):
+             late=None, **extra):
         return production.declare_run(
             tenant_id=self.t, user=user or self.prod, step=step, equipment=equipment,
             inputs=[(lot, Decimal(q)) for lot, q in inputs], output_article=article, output_quantity=Decimal(quantity),
             output_unit=unit, started_at=start, ended_at=end,
             waste_quantity=Decimal(waste[0]) if waste else None, waste_code=waste[1] if waste else "",
             waste_comment=waste[2] if waste and len(waste) > 2 else "", **self._when(end, delay=20, late=late),
+            **extra,
         ).output_lot
 
     def _qc(self, lot, at, moisture, failed=(), comment="", aw=None, ph=None):
@@ -587,12 +594,14 @@ class Demo:
         return current[0]
 
     def _pack(self, dried, kg, article, at, equipment, site, cartons=None):
-        """Conditionnement en cartons de 10 kg. Le reste (moins de 10 kg) part en chutes."""
+        """Conditionnement en cartons de 10 kg (4 sachets de 2,5 kg). Le reste (moins de 10 kg) part en chutes.
+        Colis et sachets comptes : ils remplissent le registre de production."""
         n = cartons if cartons is not None else int(kg // 10)
         rest = kg - n * 10
         boxes = self._boxes_for(site, n, at)
         return self._run("conditionnement", equipment, [(dried, str(kg)), (boxes, str(n))], article, str(n), at,
-                         at + 3 * H, unit="carton", waste=(str(rest), "chutes") if rest else None)
+                         at + 3 * H, unit="carton", waste=(str(rest), "chutes") if rest else None,
+                         package_count=n or None, bag_count=n * 4 or None)
 
     # Mangue -------------------------------------------------------------------------
 
@@ -637,7 +646,17 @@ class Demo:
             self._qc(carton, check_at + 6 * H, moisture, aw="0.60", ph="4.10")
         else:
             self._qc(carton, check_at, moisture, aw=f"0.{55 + (i % 5) * 2}", ph=f"4.{(i % 4) * 1}0")
+        self._lab(dried, check_at + H, check_at + 30 * H, i)
         return carton
+
+    def _lab(self, lot, sent_at, back_at, i):
+        """Echantillon du lot seche au laboratoire (pesticides), resultat conforme le lendemain. Fictif."""
+        self.clock.set(sent_at)
+        sample = lab_services.send_sample(tenant_id=self.t, user=self.qa, lot_id=lot.id, analysis_code="pesticides",
+                                          laboratory=self.lab, sample_ref=f"ECH-DEMO-{i:03d}")
+        self.clock.set(back_at)
+        lab_services.record_result(tenant_id=self.t, user=self.qa, sample_id=sample.id, result="conforme",
+                                   report_ref=f"RA-DEMO-{i:03d}")
 
     def _mango_2025(self, nord):
         """Saison 2025 : meme chaine que 2026, tout est expedie avant la saison suivante."""

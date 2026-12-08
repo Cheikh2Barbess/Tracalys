@@ -125,6 +125,7 @@ def _lot_values(lot):
         "variety_id": str(lot.variety_id) if lot.variety_id else None,
         "harvest_date": lot.harvest_date.isoformat() if lot.harvest_date else None,
         "truck_plate": lot.truck_plate, "carrier_id": str(lot.carrier_id) if lot.carrier_id else None,
+        **({"caliber_id": str(lot.caliber_id)} if lot.caliber_id else {}),
     }
 
 
@@ -155,7 +156,7 @@ def _movement(*, tenant_id, user, lot, movement_type, quantity, partner=None, re
 def create_lot(*, tenant_id, user, article, quantity, entry_type, supplier=None, supplier_lot_code="",
                date_type="", expiry_date=None, temperature_c=None, visual_ok=None, block_reason="", block_code="",
                occurred_at=None, organic_status="", parcel=None, site=None, late_reason_code="", late_comment="",
-               variety=None, harvest_date=None, truck_plate="", carrier=None):
+               variety=None, harvest_date=None, truck_plate="", carrier=None, caliber=None):
     """Brique commune : cree un lot et son mouvement d'entree (reception ou production)."""
     if entry_type not in (Movement.Type.RECEPTION, Movement.Type.PRODUCTION):
         raise ValidationError({"entry_type": ["Type d'entrée invalide."]})
@@ -168,7 +169,7 @@ def create_lot(*, tenant_id, user, article, quantity, entry_type, supplier=None,
         status=Lot.Status.BLOQUE if block_reason else Lot.Status.DISPONIBLE, block_reason=block_reason,
         block_code=(block_code or reasons.RECEPTION_NON_CONFORME) if block_reason else "",
         organic_status=organic_status, parcel=parcel, site=site, variety=variety, harvest_date=harvest_date,
-        truck_plate=truck_plate, carrier=carrier,
+        truck_plate=truck_plate, carrier=carrier, caliber=caliber,
     )
     _movement(
         tenant_id=tenant_id, user=user, lot=lot, movement_type=entry_type, quantity=quantity, partner=supplier,

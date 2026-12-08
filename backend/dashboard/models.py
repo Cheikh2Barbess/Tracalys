@@ -52,6 +52,7 @@ class DataExport(TenantModel):
         REPORT = "report", "Rapport de période"
         TILE = "tile", "Indicateur du tableau de bord"
         DOSSIER = "dossier_audit", "Dossier de preuves d'audit"
+        REGISTRE = "registre", "Registre de production"
 
     kind = models.CharField("type", max_length=20, choices=Kind.choices)
     params = models.JSONField("paramètres", default=dict)

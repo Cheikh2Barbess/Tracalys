@@ -294,3 +294,18 @@ def test_pilot_paper_forms_are_in_the_demo(demo):
         assert Downgrade.objects.get().lot.article.code == "MGAB"
         assert QualityCheck.objects.filter(aw__isnull=False, lot__article__code="MGAC").exists()
         assert not QualityCheck.objects.filter(checks__aw="nok").exists()
+
+
+def test_pilot_register_and_lab_results_are_in_the_demo(demo):
+    """Reponses du pilote (08/12/2026) : colis et sachets au conditionnement (registre), analyses labo conformes."""
+    from labo.models import LabSample
+    from production.selectors import production_register
+
+    with tenant_context(demo.tenant_id):
+        rows, totals = production_register()
+        mango = [r for r in rows if r["article_code"] == "MGAC"]
+        assert mango and all(r["bag_count"] == 4 * r["package_count"] for r in mango if r["package_count"])
+        assert all(r["origins"] and Decimal(r["treated_quantity"]) > Decimal(r["output_quantity"]) for r in mango)
+        samples = LabSample.objects.select_related("result")
+        assert samples.count() >= 20  # un echantillon par lot seche des chaines de mangue de la demo
+        assert all(s.result.result == "conforme" for s in samples)

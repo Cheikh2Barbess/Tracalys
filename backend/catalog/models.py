@@ -202,13 +202,16 @@ class Parcel(TenantModel):
 class ListValue(TenantModel):
     """Valeur d'une liste de choix propre a chaque entreprise (regle du 26/11/2026 : listes codees, pas de texte libre).
 
-    Variete : rattachee a un article (Kent, Amelie et Brooks pour la mangue). Transporteur : sans article.
+    Variete : rattachee a un article (Kent, Amelie et Brooks pour la mangue). Transporteur, calibre (fruits frais
+    export) et laboratoire : sans article.
     On ne supprime pas une valeur deja utilisee : on la desactive.
     """
 
     class List(models.TextChoices):
         VARIETE = "variete", "Variété"
         TRANSPORTEUR = "transporteur", "Transporteur"
+        CALIBRE = "calibre", "Calibre (fruits frais)"
+        LABORATOIRE = "laboratoire", "Laboratoire d'analyses"
 
     list_code = models.CharField("liste", max_length=30, choices=List.choices)
     label = models.CharField("libellé", max_length=100)

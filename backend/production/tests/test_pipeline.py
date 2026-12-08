@@ -41,9 +41,14 @@ def test_eight_blocks_with_every_production_step(client_a):
     assert steps["reception"] == {**steps["reception"], "kind": "obligatoire", "is_active": True, "locked": True}
     assert steps["transfert"]["kind"] == "module" and steps["transfert"]["is_active"] is True
     assert steps["transfert"]["locked"] is False
-    prevu = steps["analyses_labo"]
+    prevu = steps["detecteur_metaux"]
     assert prevu["kind"] == "prevu" and prevu["is_active"] is False and prevu["locked"] is True and prevu["phase"]
     assert len(steps) == len(CATALOG)
+    assert steps["analyses_labo"]["kind"] == "module" and steps["analyses_labo"]["is_active"] is True
+    # Options qui ajoutent une obligation : desactivees tant que le client ne les active pas.
+    for code in ("labo_avant_expedition", "sans_melange"):
+        assert steps[code]["kind"] == "module" and steps[code]["is_active"] is False
+    assert steps["calibrage"]["kind"] == "transformation" and steps["calibrage"]["is_active"] is False
 
 
 def test_activating_a_transformation_step_offers_it_in_production(client_a, tenant_a):
@@ -86,7 +91,7 @@ def test_deactivated_shipping_module_is_refused(client_a, orchard):
 
 
 def test_locked_unknown_and_empty_changes_are_refused(client_a):
-    for changes in ([("reception", False)], [("analyses_labo", True)], [("inconnue", True)], [],
+    for changes in ([("reception", False)], [("detecteur_metaux", True)], [("inconnue", True)], [],
                     [("lavage", True), ("lavage", False)]):
         response = put(client_a, changes)
         assert response.status_code == 400, (changes, response.json())

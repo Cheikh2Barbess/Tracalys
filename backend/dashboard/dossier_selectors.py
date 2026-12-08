@@ -9,7 +9,7 @@ Six sections, sur une periode, un produit (parcours) et un site :
 2. test de traçabilite chronometre sur un lot (amont jusqu'aux parcelles, aval jusqu'aux clients).
 3. producteurs et parcelles.
 4. separation bio : declarations, fiche four, nettoyages.
-5. controles qualite (humidite, aw, pH).
+5. controles qualite (humidite, aw, pH) et analyses de laboratoire.
 6. non-conformites, declassements, rebuts et actions correctives.
 
 Les noms des producteurs sont remplaces par un numero, sauf demande expresse (comme la fiche client).
@@ -31,6 +31,8 @@ from actions.models import Action
 from catalog.models import Article, OrganicStatus, Parcel, Partner
 from lots import reasons as lot_reasons
 from lots import selectors as lot_selectors
+from labo import selectors as lab_selectors
+from labo.models import LabSample
 from lots.models import ApprovalRequest, Downgrade, Lot, Movement, QualityCheck
 from production import reasons as production_reasons
 from production import selectors as production_selectors
@@ -50,7 +52,6 @@ MISSING = [
     {"code": "certificats", "section": "parcelles",
      "label": "Certificats des producteurs et dates de validité (certification de groupe, ICS)"},
     {"code": "detecteur_metaux", "section": "controles", "label": "Tests du détecteur de métaux"},
-    {"code": "analyses_labo", "section": "controles", "label": "Résultats d'analyses de laboratoire par lot"},
     {"code": "fiche_nettoyage", "section": "separation",
      "label": "Fiche de nettoyage dédiée (produit utilisé, vérification, visa). Seuls les arrêts « nettoyage » sont "
               "enregistrés"},
@@ -607,10 +608,23 @@ def _controls_section(scope):
             series.append(s)
         charts.append({"kind": "line", "title": title, "unit": "" if field == "aw" else "%", "series": series,
                        "aggregate": "max"})
+    samples = list(LabSample.objects.filter(scope.lot_q("lot__"), scope.in_period("sampled_at"))
+                   .select_related("lot__article", "laboratory", "result").order_by("sampled_at"))
+    lab_rows = []
+    for sm in samples:
+        res = getattr(sm, "result", None)
+        lab_rows.append([day(sm.sampled_at), sm.lot.code, sm.lot.article.name, organic(sm.lot.organic_status),
+                         lab_selectors.analysis_label(sm), sm.laboratory.label if sm.laboratory_id else "",
+                         sm.sample_ref, day(res.received_at) if res else "",
+                         res.get_result_display() if res else "Résultat attendu", res.report_ref if res else "",
+                         res.comment if res else ""])
+    lab_ok = sum(1 for sm in samples if getattr(sm, "result", None) and sm.result.result == "conforme")
+    lab_waiting = sum(1 for sm in samples if getattr(sm, "result", None) is None)
     return {
         "code": "controles",
         "title": "Contrôles qualité",
-        "purpose": "Contrôles faits sur les lots : humidité, aw, pH et critères visuels, avec la spécification.",
+        "purpose": ("Contrôles faits sur les lots : humidité, aw, pH et critères visuels, avec la spécification, et "
+                    "analyses de laboratoire (envoi, résultat)."),
         "source": ("Contrôles qualité (insertion seule). Un contrôle non conforme bloque le lot dans la même "
                    "transaction. Valeur la plus haute du jour sur les courbes."),
         "facts": [
@@ -618,10 +632,16 @@ def _controls_section(scope):
             {"label": "Conformes", "value": str(conform)},
             {"label": "Non conformes", "value": str(len(checks) - conform)},
             {"label": "Contrôles avec aw mesurée", "value": str(sum(1 for c in checks if c.aw is not None))},
+            {"label": "Analyses de laboratoire", "value": str(len(samples))},
+            {"label": "Analyses conformes", "value": str(lab_ok)},
+            {"label": "Résultats attendus", "value": str(lab_waiting)},
         ],
         "charts": charts,
         "tables": [table("Contrôles de la période", ["Date", "Lot", "Article", "Statut bio", "Humidité", "aw",
-                                                     "pH", "Résultat", "Critères non conformes"], rows)],
+                                                     "pH", "Résultat", "Critères non conformes"], rows),
+                   table("Analyses de laboratoire de la période",
+                         ["Envoi", "Lot", "Article", "Statut bio", "Analyse", "Laboratoire", "N° d'échantillon",
+                          "Résultat reçu le", "Résultat", "N° du rapport", "Précision"], lab_rows)],
         "missing": [m["label"] for m in MISSING if m["section"] == "controles"],
     }
 

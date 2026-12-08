@@ -26,5 +26,7 @@ urlpatterns = [
     path("production/handovers/options/", views.HandoverOptionsView.as_view(), name="handover-options"),
     path("production/handovers/<uuid:pk>/", views.HandoverDetailView.as_view(), name="handover-detail"),
     path("production/handovers/<uuid:pk>/ack/", views.HandoverAckView.as_view(), name="handover-ack"),
+    path("production/register/", views.RegisterView.as_view(), name="production-register"),
+    path("production/register/export/", views.RegisterExportView.as_view(), name="production-register-export"),
     path("production/balance/", views.MaterialBalanceView.as_view(), name="material-balance"),
 ]

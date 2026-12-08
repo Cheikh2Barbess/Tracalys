@@ -157,7 +157,8 @@ def equipment_or_404(*, equipment_id):
 def runs(*, date_from=None, date_to=None, step=None, site_id=None, equipment_id=None, include_cancelled=True):
     inputs = ProductionInput.objects.select_related("lot__article", "lot__parcel").order_by("lot__code")
     qs = (
-        ProductionRun.objects.select_related("equipment", "site", "output_lot__article", "user", "cancellation__user")
+        ProductionRun.objects.select_related("equipment", "site", "output_lot__article", "output_lot__caliber", "user",
+                                             "cancellation__user")
         .prefetch_related(Prefetch("inputs", queryset=inputs))
         .order_by("-ended_at", "-created_at")
     )
@@ -420,3 +421,162 @@ def trolley_or_404(*, trolley_id, user):
     if trolley is None:
         raise Http404
     return trolley
+
+
+# Registre de production ----------------------------------------------------------------------------------------
+
+MAX_WALK = 30
+
+
+def _register_runs(*, date_from, date_to, site_id):
+    """Declarations qui donnent un produit fini pour la premiere fois (conditionnement le plus souvent) : un lot
+    fini fait d'autres lots finis (palette de cartons) n'est pas une nouvelle ligne du registre."""
+    found = runs(date_from=date_from, date_to=date_to, site_id=site_id, include_cancelled=False).filter(
+        output_lot__article__article_type="fini").select_related("output_lot__article")
+    rows = []
+    for run in found:
+        matter = [i for i in run.inputs.all() if i.lot.article.article_type != "emballage"]
+        if matter and all(i.lot.article.article_type == "fini" for i in matter):
+            continue
+        rows.append(run)
+    return rows
+
+
+def _origins(found):
+    """Pour chaque declaration, la matiere de depart qui y est entree, par lot d'origine (sans parent).
+
+    On remonte la genealogie en partageant chaque lot au prorata : une declaration qui a produit 100 kg dont 40 kg
+    ont servi ici apporte 40 % de chacun de ses lots consommes. Un transfert ou un declassement passe la quantite
+    telle quelle au lot source. Retour : liste (par declaration) de {lot_id: quantite}."""
+    from lots.models import Downgrade, LotTransfer
+
+    result = [dict() for _ in found]
+    frontier = []
+    for index, run in enumerate(found):
+        for i in run.inputs.all():
+            if _counts(i.lot, run.output_lot.article):
+                frontier.append((index, i.lot_id, i.quantity))
+    for _ in range(MAX_WALK):
+        if not frontier:
+            break
+        ids = {lot_id for _, lot_id, _ in frontier}
+        producing = {
+            r.output_lot_id: r for r in ProductionRun.objects.filter(output_lot_id__in=ids, cancellation__isnull=True)
+            .select_related("output_lot__article").prefetch_related(
+                Prefetch("inputs", queryset=ProductionInput.objects.select_related("lot__article")))
+        }
+        moved = {t.lot_id: t.source_lot_id for t in LotTransfer.objects.filter(lot_id__in=ids)
+                 if t.source_lot_id != t.lot_id}
+        moved.update({d.lot_id: d.source_lot_id for d in Downgrade.objects.filter(lot_id__in=ids)})
+        following = []
+        for index, lot_id, amount in frontier:
+            run = producing.get(lot_id)
+            if run is not None and run.output_quantity:
+                share = amount / run.output_quantity
+                for i in run.inputs.all():
+                    if _counts(i.lot, run.output_lot.article):
+                        following.append((index, i.lot_id, i.quantity * share))
+            elif lot_id in moved:
+                following.append((index, moved[lot_id], amount))
+            else:
+                result[index][lot_id] = result[index].get(lot_id, Decimal("0")) + amount
+        frontier = following
+    return result
+
+
+def _counts(lot, output_article):
+    from production.services import counts_in_balance
+
+    return counts_in_balance(lot, output_article)
+
+
+def production_register(*, date_from=None, date_to=None, site_id=None):
+    """Registre de production, comme le registre papier du pilote (08/12/2026) : une ligne par lot fini, avec ses
+    lots matiere d'origine, le volume traite, le volume fini, l'ecart, les colis et les sachets.
+
+    « Volume traite » : matiere de depart (reception) entree dans ce lot fini, calculee depuis la genealogie, pas
+    saisie. « Ecart » = volume traite moins volume fini (eau evaporee et dechets). Rien n'est stocke en double."""
+    found = _register_runs(date_from=date_from, date_to=date_to, site_id=site_id)
+    origins = _origins(found)
+    all_ids = {lot_id for o in origins for lot_id in o}
+    roots = {lot.id: lot for lot in Lot.objects.filter(pk__in=all_ids).select_related("article", "supplier",
+                                                                                       "variety")}
+    rows = []
+    for run, origin in zip(found, origins):
+        treated = sum(origin.values(), Decimal("0")).quantize(Decimal("0.001"))
+        out = run.output_quantity
+        lot = run.output_lot
+        rows.append({
+            "run_id": run.id,
+            "date": timezone.localtime(run.ended_at).date(),
+            "step": run.step, "step_label": run.get_step_display(),
+            "site_name": run.site.name if run.site_id else None,
+            "article_code": lot.article.code, "article_name": lot.article.name,
+            "unit": lot.article.base_unit,
+            "organic_status": lot.organic_status,
+            "caliber": lot.caliber.label if lot.caliber_id else None,
+            "origins": [
+                {"lot_id": roots[i].id, "code": roots[i].code, "supplier_lot_code": roots[i].supplier_lot_code,
+                 "supplier": roots[i].supplier.name if roots[i].supplier_id else None,
+                 "variety": roots[i].variety.label if roots[i].variety_id else None,
+                 "date": roots[i].production_date, "quantity": q.quantize(Decimal("0.001"))}
+                for i, q in sorted(origin.items(), key=lambda kv: roots[kv[0]].code) if i in roots
+            ],
+            "treated_quantity": treated, "output_quantity": out,
+            "gap_quantity": (treated - out) if treated else None,
+            "yield_pct": (out * 100 / treated).quantize(PCT) if treated else None,
+            "lot_id": lot.id, "lot_code": lot.code,
+            "package_count": run.package_count, "bag_count": run.bag_count,
+            "bag_avg": (out / run.bag_count).quantize(Decimal("0.001")) if run.bag_count else None,
+            "package_avg": (out / run.package_count).quantize(Decimal("0.001")) if run.package_count else None,
+        })
+    rows.sort(key=lambda r: (r["date"], r["lot_code"]))
+    kg = [r for r in rows if r["unit"] == "kg"]
+    treated = sum((r["treated_quantity"] for r in kg), Decimal("0"))
+    out = sum((r["output_quantity"] for r in kg if r["treated_quantity"]), Decimal("0"))
+    totals = {
+        "rows": len(rows),
+        "treated_quantity": treated,
+        "output_quantity": sum((r["output_quantity"] for r in kg), Decimal("0")),
+        "gap_quantity": treated - out if treated else None,
+        "yield_pct": (out * 100 / treated).quantize(PCT) if treated else None,
+        "package_count": sum(r["package_count"] or 0 for r in rows),
+        "bag_count": sum(r["bag_count"] or 0 for r in rows),
+    }
+    return rows, totals
+
+
+def _fr(value, decimals=3):
+    if value is None:
+        return ""
+    return f"{Decimal(value):.{decimals}f}".replace(".", ",")
+
+
+def register_csv(rows, totals):
+    """Registre au format CSV pour Excel en francais (point-virgule, UTF-8 avec BOM, virgule decimale)."""
+    import csv
+    import io
+
+    from catalog.models import OrganicStatus
+
+    organic = dict(OrganicStatus.choices)
+    out = io.StringIO()
+    out.write("﻿")
+    writer = csv.writer(out, delimiter=";", lineterminator="\r\n")
+    writer.writerow(["Date de préparation", "N° lot MP", "N° lot fournisseur", "Produit", "Statut bio", "Calibre",
+                     "Volume traité", "Volume produit fini", "Écart", "Rendement (%)", "Unité", "N° lot produit fini",
+                     "Nbre colis", "Nbre sachets", "Poids moyen d'un sachet"])
+    for r in rows:
+        writer.writerow([
+            r["date"].strftime("%d/%m/%Y"),
+            " + ".join(o["code"] for o in r["origins"]),
+            " + ".join(o["supplier_lot_code"] for o in r["origins"] if o["supplier_lot_code"]),
+            f"{r['article_code']} {r['article_name']}", organic.get(r["organic_status"], ""), r["caliber"] or "",
+            _fr(r["treated_quantity"]), _fr(r["output_quantity"]), _fr(r["gap_quantity"]), _fr(r["yield_pct"], 2),
+            r["unit"], r["lot_code"], r["package_count"] or "", r["bag_count"] or "", _fr(r["bag_avg"]),
+        ])
+    writer.writerow([])
+    writer.writerow(["Total (kg)", "", "", "", "", "", _fr(totals["treated_quantity"]), _fr(totals["output_quantity"]),
+                     _fr(totals["gap_quantity"]), _fr(totals["yield_pct"], 2), "kg", "", totals["package_count"],
+                     totals["bag_count"], ""])
+    return out.getvalue()

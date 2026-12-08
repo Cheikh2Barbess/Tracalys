@@ -42,6 +42,9 @@ export type Run = {
   username: string | null;
   cancellable?: boolean | null;
   cancelled: { at: string; by: string | null; reason_code: string; reason: string } | null;
+  caliber_label?: string | null;
+  package_count?: number | null;
+  bag_count?: number | null;
 };
 
 export function YieldCell({ run }: { run: Run }) {

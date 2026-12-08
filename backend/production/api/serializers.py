@@ -65,6 +65,11 @@ class RunCreateSerializer(serializers.Serializer):
     late_comment = serializers.CharField(required=False, allow_blank=True, default="")
     shift = serializers.CharField(max_length=20, required=False, allow_blank=True, default="",
                                   help_text="Code du poste. Vide : le poste actif qui contient le début.")
+    caliber = serializers.UUIDField(required=False, allow_null=True, help_text="Calibre (étape de calibrage).")
+    package_count = serializers.IntegerField(required=False, allow_null=True, min_value=1,
+                                             help_text="Nombre de colis (conditionnement).")
+    bag_count = serializers.IntegerField(required=False, allow_null=True, min_value=1,
+                                         help_text="Nombre de sachets (conditionnement).")
 
 
 class RunInputSerializer(serializers.Serializer):
@@ -112,6 +117,9 @@ class RunSerializer(ShiftLabelMixin):
     username = serializers.CharField(source="user.username", default=None)
     cancelled = serializers.SerializerMethodField()
     cancellable = serializers.SerializerMethodField()
+    caliber_label = serializers.CharField(source="output_lot.caliber.label", default=None)
+    package_count = serializers.IntegerField(allow_null=True)
+    bag_count = serializers.IntegerField(allow_null=True)
 
     def get_cancellable(self, run):
         return getattr(run, "cancellable", None)
@@ -373,3 +381,14 @@ class HandoverSerializer(serializers.Serializer):
             return None
         return {"by": ack.user.username if ack.user else None,
                 "name": (ack.user.get_full_name() or ack.user.username) if ack.user else None, "at": ack.created_at}
+
+
+class RegisterFilterSerializer(serializers.Serializer):
+    date_from = serializers.DateField(required=False, allow_null=True)
+    date_to = serializers.DateField(required=False, allow_null=True)
+    site = serializers.UUIDField(required=False, allow_null=True)
+
+    def validate(self, data):
+        if data.get("date_from") and data.get("date_to") and data["date_from"] > data["date_to"]:
+            raise serializers.ValidationError({"date_from": ["Le début doit précéder la fin."]})
+        return data

@@ -58,6 +58,8 @@ class ProductionRun(TenantModel):
         SECHAGE = "sechage", "Séchage"
         REFROIDISSEMENT = "refroidissement", "Refroidissement et homogénéisation"
         TRI_FINITION = "tri_finition", "Tri et finition"
+        # Fruits frais export (reponse du pilote, 08/12/2026) : tri, lavage, calibrage, cartons.
+        CALIBRAGE = "calibrage", "Calibrage (fruits frais)"
         CONDITIONNEMENT = "conditionnement", "Conditionnement (cartons, sachets)"
         PALETTISATION = "palettisation", "Palettisation"
 
@@ -80,6 +82,9 @@ class ProductionRun(TenantModel):
     late_reason_code = models.CharField("motif de saisie tardive (code)", max_length=40, blank=True)
     late_comment = models.TextField("précision sur la saisie tardive", blank=True)
     shift_code = models.CharField("poste (code)", max_length=20, blank=True)
+    # Conditionnement (registre du pilote : colonnes « Nbre colis » et « Nbre sachets »). Option du client.
+    package_count = models.PositiveIntegerField("nombre de colis", null=True, blank=True)
+    bag_count = models.PositiveIntegerField("nombre de sachets", null=True, blank=True)
 
     class Meta:
         verbose_name = "déclaration de production"

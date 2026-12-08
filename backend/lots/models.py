@@ -52,6 +52,9 @@ class Lot(TenantModel):
     harvest_date = models.DateField("date de récolte", null=True, blank=True)
     truck_plate = models.CharField("plaque du camion", max_length=20, blank=True)
     carrier = models.ForeignKey("catalog.ListValue", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    # Fruits frais export (reponse du pilote, 08/12/2026) : calibre choisi a l'etape de calibrage, herite ensuite.
+    caliber = models.ForeignKey("catalog.ListValue", on_delete=models.PROTECT, null=True, blank=True,
+                                related_name="+", verbose_name="calibre")
 
     class Meta:
         verbose_name = "lot"

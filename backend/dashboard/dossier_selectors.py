@@ -271,13 +271,17 @@ def _balance_section(scope):
                    ", ".join(sorted(s["ranges"])) or "Sans référence", str(s["low"] + s["high"])]
                   for (step, status, unit), s in steps.items()]
 
+    from dashboard.selectors import material_flow_sankey
+
     # Courbe : matiere bio recue, sechee, expediee, par mois ou par semaine.
     buckets, grain = _buckets(scope)
     received, dried, shipped = ([0.0] * len(buckets) for _ in range(3))
     bio = period.filter(lot__organic_status=OrganicStatus.BIO, lot__article__base_unit=Article.Unit.KG)
     for m in bio.filter(movement_type=Movement.Type.RECEPTION, lot__article__article_type=Article.Type.MATIERE):
         received[_bucket_index(buckets, m.occurred_at)] += float(m.quantity)
-    for m in bio.filter(movement_type=Movement.Type.EXPEDITION, lot__article__article_type=Article.Type.FINI):
+    bio_shipped = list(bio.filter(movement_type=Movement.Type.EXPEDITION, lot__article__article_type=Article.Type.FINI)
+                       .select_related("lot__article"))
+    for m in bio_shipped:
         shipped[_bucket_index(buckets, m.occurred_at)] -= float(m.quantity)
     for run in found:
         if run.step == ProductionRun.Step.SECHAGE and run.output_lot.organic_status == OrganicStatus.BIO:
@@ -301,9 +305,13 @@ def _balance_section(scope):
             {"label": "Pertes, rebuts et destructions bio", "value": qty(totals["bio_pertes"], "kg")},
             {"label": "Déclarations d'étape sur la période", "value": str(len(found))},
         ],
-        "charts": [{"kind": "line", "title": f"Flux bio par {grain} (kg)", "unit": "kg", "series": [
-            series("Matière bio reçue", received), series("Bio séché", dried), series("Produit fini bio expédié",
-                                                                                     shipped)]}],
+        "charts": [c for c in [
+            material_flow_sankey([r for r in found if r.output_lot.organic_status == OrganicStatus.BIO],
+                                 [(m.lot, -m.quantity) for m in bio_shipped],
+                                 "Flux de la matière bio sur la période (kg) : étapes, pertes et expéditions"),
+            {"kind": "line", "title": f"Flux bio par {grain} (kg)", "unit": "kg", "series": [
+                series("Matière bio reçue", received), series("Bio séché", dried),
+                series("Produit fini bio expédié", shipped)]}] if c],
         "tables": [
             table("Bilan par article et statut bio", ["Article", "Statut bio", "Unité", "Stock au début",
                                                        *FLOW_COLUMNS.values(), "Stock à la fin"], table_rows,

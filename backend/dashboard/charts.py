@@ -106,3 +106,68 @@ def fold(detail):
     """Courbe d'evolution gardee, mais repliee sous le graphique principal."""
     return {**detail, "fold": True}
 
+
+
+def sankey(title, unit, links, *, note=""):
+    """Diagramme de Sankey : links = [{"source", "target", "value"}] (noms de noeuds). Colonne de chaque noeud =
+    plus long chemin depuis une source (un noeud sans entree est en colonne 0). Les liens nuls sont ignores."""
+    links = [{**lk, "value": _f(lk["value"])} for lk in links if lk["value"] and float(lk["value"]) > 0]
+    if not links:
+        return None
+    names = []
+    for lk in links:
+        for n in (lk["source"], lk["target"]):
+            if n not in names:
+                names.append(n)
+    column = {n: 0 for n in names}
+    # Relaxation simple (graphe sans cycle attendu) : au plus len(names) passes.
+    for _ in range(len(names)):
+        changed = False
+        for lk in links:
+            if column[lk["target"]] < column[lk["source"]] + 1:
+                column[lk["target"]] = column[lk["source"]] + 1
+                changed = True
+        if not changed:
+            break
+    nodes = []
+    for n in names:
+        inflow = sum(lk["value"] for lk in links if lk["target"] == n)
+        outflow = sum(lk["value"] for lk in links if lk["source"] == n)
+        nodes.append({"name": n, "column": column[n], "in": _f(inflow), "out": _f(outflow),
+                      "value": _f(max(inflow, outflow))})
+    return {"kind": "sankey", "title": title, "unit": unit, "nodes": nodes, "links": links, "note": note}
+
+
+def funnel(title, unit, stages, *, note=""):
+    """Entonnoir : stages = [{"label", "value"}] dans l'ordre. Part de l'etape precedente et du depart."""
+    out, first, prev = [], None, None
+    for s in stages:
+        v = float(s["value"] or 0)
+        first = v if first is None else first
+        out.append({"label": s["label"], "value": _f(v), "pct_first": _f(v * 100 / first, 1) if first else None,
+                    "pct_prev": _f(v * 100 / prev, 1) if prev else None, "note": s.get("note", "")})
+        prev = v
+    return {"kind": "funnel", "title": title, "unit": unit, "stages": out, "note": note}
+
+
+def vsm(title, steps, *, note=""):
+    """Cartographie du flux de valeur : steps = [{"label", "process_h", "wait_h", "runs", "stock_kg", "status"}].
+    Delai total = attentes + durees. Ratio de valeur ajoutee = durees / delai total (le temps ou le produit est
+    transforme)."""
+    process = sum(float(s["process_h"] or 0) for s in steps)
+    wait = sum(float(s["wait_h"] or 0) for s in steps)
+    lead = process + wait
+    return {"kind": "vsm", "title": title, "note": note,
+            "steps": [{**s, "process_h": _f(s["process_h"]), "wait_h": _f(s["wait_h"]),
+                       "stock_kg": _f(s.get("stock_kg"))} for s in steps],
+            "lead_h": _f(lead), "process_h": _f(process), "wait_h": _f(wait),
+            "va_pct": _f(process * 100 / lead, 1) if lead else None}
+
+
+def radar(title, unit, axes, series, *, note=""):
+    """Radar : axes = noms des indicateurs (tous en %, 0 a 100), series = [{"name", "values": [.. ou None]}]."""
+    series = [s for s in series if any(v is not None for v in s["values"])]
+    if not series or len(axes) < 3:
+        return None
+    return {"kind": "radar", "title": title, "unit": unit, "axes": axes, "note": note,
+            "series": [{"name": s["name"], "values": [_f(v, 1) for v in s["values"]]} for s in series]}

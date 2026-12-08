@@ -337,3 +337,276 @@ export function LorenzChart({ detail }: { detail: LorenzDetail }) {
     </figure>
   );
 }
+
+// Sankey -----------------------------------------------------------------------------------------------
+
+export type SankeyDetail = {
+  kind: "sankey";
+  title: string;
+  unit: string;
+  note: string;
+  nodes: { name: string; column: number; in: number; out: number; value: number }[];
+  links: { source: string; target: string; value: number }[];
+};
+
+const LOSS = /^Pertes/;
+
+// Colonnes = etapes dans l'ordre du flux. Epaisseur d'une bande = kilos. Pertes en gris, flux utiles en bleu.
+export function SankeyChart({ detail }: { detail: SankeyDetail }) {
+  const columns = Math.max(...detail.nodes.map((n) => n.column)) + 1;
+  // Au moins 150 px par colonne : au-dela de 6 etapes, le graphique defile a l'horizontale.
+  const W = Math.max(960, columns * 150 + 120), T = 16, B = 16, NW = 14, GAP = 22, LABEL = 170;
+  const byCol: SankeyDetail["nodes"][] = Array.from({ length: columns }, () => []);
+  detail.nodes.forEach((n) => byCol[n.column].push(n));
+  // Dans une colonne : les plus gros en haut, les pertes toujours en bas.
+  byCol.forEach((col) => col.sort((a, b) => (LOSS.test(a.name) ? 1 : 0) - (LOSS.test(b.name) ? 1 : 0) || b.value - a.value));
+  const tallest = Math.max(...byCol.map((col) => col.reduce((a, n) => a + n.value, 0)));
+  const maxNodes = Math.max(...byCol.map((c) => c.length));
+  const H = Math.max(340, 80 * maxNodes + T + B);
+  const chars = Math.max(10, Math.floor(((W - LABEL - 20) / Math.max(1, columns - 1) - NW - 12) / 6.6));
+  const k = (H - T - B - GAP * (maxNodes - 1)) / (tallest || 1);
+  const colX = (c: number) => (columns === 1 ? W / 2 : 10 + (c * (W - LABEL - 20 - NW)) / (columns - 1));
+  const pos: Record<string, { x: number; y: number; h: number; inOff: number; outOff: number }> = {};
+  byCol.forEach((col, c) => {
+    let y = T;
+    col.forEach((n) => {
+      const h = Math.max(2, n.value * k);
+      pos[n.name] = { x: colX(c), y, h, inOff: 0, outOff: 0 };
+      y += h + GAP;
+    });
+  });
+  const ordered = [...detail.links].sort((a, b) => pos[a.target].y - pos[b.target].y);
+  return (
+    <figure style={{ margin: 0 }}>
+      <div className="chart-scroll">
+      <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} width={W > 1100 ? W : "100%"} role="img" aria-label={detail.title}>
+        {ordered.map((lk, i) => {
+          const s = pos[lk.source], t = pos[lk.target];
+          const th = Math.max(1, lk.value * k);
+          const y0 = s.y + s.outOff, y1 = t.y + t.inOff;
+          s.outOff += th;
+          t.inOff += th;
+          const x0 = s.x + NW, x1 = t.x, mid = (x0 + x1) / 2;
+          const d = `M${x0},${y0}C${mid},${y0} ${mid},${y1} ${x1},${y1}L${x1},${y1 + th}C${mid},${y1 + th} ${mid},${y0 + th} ${x0},${y0 + th}Z`;
+          return (
+            <path key={i} d={d} fill={LOSS.test(lk.target) ? "#98a2b3" : HIGHLIGHT} opacity={LOSS.test(lk.target) ? 0.35 : 0.22}>
+              <title>{`${lk.source} vers ${lk.target} : ${nf(lk.value, detail.unit)}`}</title>
+            </path>
+          );
+        })}
+        {detail.nodes.map((n) => {
+          const p = pos[n.name];
+          const last = n.column === columns - 1 && columns > 1;
+          return (
+            <g key={n.name}>
+              <rect x={p.x} y={p.y} width={NW} height={p.h} rx={2} fill={LOSS.test(n.name) ? "#667085" : "#1d4ed8"}>
+                <title>{`${n.name} : entrée ${nf(n.in, detail.unit)}, sortie ${nf(n.out, detail.unit)}`}</title>
+              </rect>
+              <text x={p.x + NW + 5} y={p.y + Math.min(p.h / 2, 30) - 2} fontSize="12" fontWeight={600} fill="#344054" className="halo">
+                {cut(n.name, last ? 30 : chars)}
+              </text>
+              <text x={p.x + NW + 5} y={p.y + Math.min(p.h / 2, 30) + 12} fontSize="11" fill={AXIS} className="halo">
+                {nf(n.value, detail.unit)}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      </div>
+      {detail.note && <p className="timeline-legend"><span>{detail.note}</span></p>}
+      <details>
+        <summary className="muted">Voir les flux en tableau</summary>
+        <DataTable columns={["De", "Vers", `Quantité (${detail.unit})`]} rows={detail.links.map((l) => [l.source, l.target, nf(l.value)])} />
+      </details>
+    </figure>
+  );
+}
+
+// Entonnoir --------------------------------------------------------------------------------------------
+
+export type FunnelDetail = {
+  kind: "funnel";
+  title: string;
+  unit: string;
+  note: string;
+  stages: { label: string; value: number; pct_first: number | null; pct_prev: number | null; note: string }[];
+};
+
+export function FunnelChart({ detail }: { detail: FunnelDetail }) {
+  const W = 900, rowH = 52, T = 6, C = 430, MAXW = 520;
+  const H = T + detail.stages.length * rowH + 4;
+  const first = detail.stages[0]?.value || 1;
+  const w = (v: number) => Math.max(24, (MAXW * v) / first);
+  return (
+    <figure style={{ margin: 0 }}>
+      <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={detail.title} style={{ maxHeight: 340 }}>
+        {detail.stages.map((s, i) => {
+          const y = T + i * rowH, top = w(s.value), next = detail.stages[i + 1] ? w(detail.stages[i + 1].value) : top;
+          const d = `M${C - top / 2},${y}L${C + top / 2},${y}L${C + next / 2},${y + rowH - 6}L${C - next / 2},${y + rowH - 6}Z`;
+          return (
+            <g key={s.label}>
+              <path d={d} fill={i === detail.stages.length - 1 ? HIGHLIGHT : i === 0 ? "#c7d7fb" : "#dbe6fc"} />
+              <text x={C} y={y + rowH / 2} textAnchor="middle" fontSize="15" fontWeight={650} fill={i === detail.stages.length - 1 ? "#fff" : "#101828"}>
+                {round(s.value)}
+              </text>
+              <text x={20} y={y + rowH / 2 + 2} fontSize="13" fill="#344054">
+                {s.label}
+              </text>
+              <text x={W - 10} y={y + rowH / 2 + 2} textAnchor="end" fontSize="12" fill={AXIS}>
+                {i === 0 ? "Départ" : `${nf(s.pct_first, "%")} du départ, ${nf(s.pct_prev, "%")} de l'étape d'avant`}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      {detail.note && <p className="timeline-legend"><span>{detail.note}</span></p>}
+    </figure>
+  );
+}
+
+// Cartographie du flux de valeur (VSM) -------------------------------------------------------------------
+
+export type VsmDetail = {
+  kind: "vsm";
+  title: string;
+  note: string;
+  lead_h: number;
+  process_h: number;
+  wait_h: number;
+  va_pct: number | null;
+  steps: { label: string; process_h: number | null; wait_h: number | null; runs: number; stock_kg: number | null; status: Status }[];
+};
+
+// Triangle = stock qui attend avant l'etape (attente moyenne), boite = l'etape (duree moyenne). En bas, l'echelle
+// des temps : attentes en haut, transformation en bas, et le delai total.
+export function VsmChart({ detail }: { detail: VsmDetail }) {
+  const n = detail.steps.length;
+  if (!n) return <p className="muted">Aucune donnée.</p>;
+  // 200 px par etape, a taille reelle : au-dela de 5 etapes, le graphique defile a l'horizontale.
+  const slot = 200, W = Math.max(960, n * slot), H = 230, boxW = 128, triX = (i: number) => slot * i + 28;
+  const boxX = (i: number) => slot * i + 62;
+  const ladderY = 196;
+  return (
+    <figure style={{ margin: 0 }}>
+      <div className="chart-scroll">
+      <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} width={W} role="img" aria-label={detail.title}>
+        <defs>
+          <marker id="vsm-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0L8,4L0,8Z" fill={AXIS} />
+          </marker>
+        </defs>
+        {detail.steps.map((s, i) => {
+          const st = s.status === "warn" || s.status === "bad" ? s.status : null;
+          const tx = triX(i), bx = boxX(i);
+          return (
+            <g key={s.label}>
+              {/* Triangle d'attente (symbole « stock » de la VSM). */}
+              <path d={`M${tx},${44}L${tx + 22},${82}L${tx - 22},${82}Z`} fill={st ? STATUS_META[st].bg : "#f2f4f7"} stroke={st ? STATUS_META[st].border : AXIS} strokeWidth={1.5} />
+              <text x={tx} y={76} textAnchor="middle" fontSize="12" fontWeight={700} fill={st ? STATUS_META[st].fg : "#344054"}>
+                I
+              </text>
+              <text x={tx} y={100} textAnchor="middle" fontSize="12" fill="#344054">
+                {s.wait_h === null ? "Attente ?" : `${round(s.wait_h)} h`}
+              </text>
+              {st && (
+                <text x={tx} y={116} textAnchor="middle" fontSize="10" fill={STATUS_META[st].fg}>
+                  {STATUS_META[st].label}
+                </text>
+              )}
+              <line x1={tx + 26} x2={bx - 4} y1={63} y2={63} stroke={AXIS} markerEnd="url(#vsm-arrow)" />
+              <rect x={bx} y={26} width={boxW} height={96} rx={8} fill="#fff" stroke="#1d4ed8" strokeWidth={1.5} />
+              <rect x={bx} y={26} width={boxW} height={26} rx={8} fill="#dbe6fc" />
+              <text x={bx + boxW / 2} y={44} textAnchor="middle" fontSize="12" fontWeight={650} fill="#1d4ed8">
+                {cut(s.label, 17)}
+                <title>{s.label}</title>
+              </text>
+              <text x={bx + 8} y={70} fontSize="11" fill="#344054">{`Durée : ${s.process_h === null ? "?" : `${round(s.process_h)} h`}`}</text>
+              <text x={bx + 8} y={88} fontSize="11" fill="#344054">{`${s.runs} déclaration(s)`}</text>
+              <text x={bx + 8} y={106} fontSize="11" fill={AXIS}>{`Sortie : ${s.stock_kg ? nf(s.stock_kg, "kg") : "0 kg"} en stock`}</text>
+              {i < n - 1 && <line x1={bx + boxW + 2} x2={triX(i + 1) - 26} y1={63} y2={63} stroke={AXIS} markerEnd="url(#vsm-arrow)" />}
+              {/* Echelle des temps : attente en haut, duree en bas. */}
+              <path d={`M${slot * i + 4},${ladderY - 18}H${boxX(i) - 4}V${ladderY + 4}H${boxX(i) + boxW}V${ladderY - 18}`} fill="none" stroke={AXIS} />
+              <text x={(slot * i + boxX(i)) / 2} y={ladderY - 24} textAnchor="middle" fontSize="11" fill="#344054">
+                {s.wait_h === null ? "" : `${round(s.wait_h)} h`}
+              </text>
+              <text x={boxX(i) + boxW / 2} y={ladderY + 18} textAnchor="middle" fontSize="11" fill="#1d4ed8">
+                {s.process_h === null ? "" : `${round(s.process_h)} h`}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      </div>
+      <p className="timeline-legend">
+        <span>{`Délai total ${nf(detail.lead_h, "h")} : ${nf(detail.wait_h, "h")} d'attente (marches du haut), ${nf(detail.process_h, "h")} de transformation (marches du bas)${detail.va_pct !== null ? `, soit ${nf(detail.va_pct, "%")} du délai` : ""}.`}</span>
+        {detail.note && <span>{detail.note}</span>}
+      </p>
+    </figure>
+  );
+}
+
+// Radar ------------------------------------------------------------------------------------------------
+
+export type RadarDetail = { kind: "radar"; title: string; unit: string; note: string; axes: string[]; series: { name: string; values: (number | null)[] }[] };
+
+const RADAR_COLORS = [HIGHLIGHT, "#475467", "#98a2b3", "#b4bcc8"];
+
+export function RadarChart({ detail }: { detail: RadarDetail }) {
+  const W = 620, H = 420, cx = W / 2, cy = 210, R = 150, n = detail.axes.length;
+  const pt = (i: number, v: number) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    return [cx + (R * v * Math.cos(a)) / 100, cy + (R * v * Math.sin(a)) / 100];
+  };
+  return (
+    <figure style={{ margin: 0 }}>
+      <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={detail.title} style={{ maxWidth: 680 }}>
+        {[25, 50, 75, 100].map((r) => (
+          <g key={r}>
+            <polygon points={detail.axes.map((_, i) => pt(i, r).join(",")).join(" ")} fill="none" stroke={GRID} />
+            <text x={cx + 4} y={cy - (R * r) / 100 + 12} fontSize="10" fill={AXIS}>{`${r} %`}</text>
+          </g>
+        ))}
+        {detail.axes.map((label, i) => {
+          const [x, y] = pt(i, 100), [lx, ly] = pt(i, 116);
+          return (
+            <g key={label}>
+              <line x1={cx} y1={cy} x2={x} y2={y} stroke={GRID} />
+              <text x={lx} y={ly + 4} textAnchor={Math.abs(lx - cx) < 10 ? "middle" : lx > cx ? "start" : "end"} fontSize="12" fill="#344054">
+                {label}
+              </text>
+            </g>
+          );
+        })}
+        {detail.series.map((s, si) => {
+          const pts = s.values.map((v, i) => (v === null ? null : pt(i, v))).filter((p): p is number[] => p !== null);
+          const color = RADAR_COLORS[si % RADAR_COLORS.length];
+          return (
+            <g key={s.name}>
+              <polygon points={pts.map((p) => p.join(",")).join(" ")} fill={color} fillOpacity={si === 0 ? 0.12 : 0.05} stroke={color} strokeWidth={si === 0 ? 2.5 : 1.75} strokeDasharray={si === 0 ? undefined : "6 4"} />
+              {s.values.map((v, i) =>
+                v === null ? null : (
+                  <circle key={i} cx={pt(i, v)[0]} cy={pt(i, v)[1]} r={3.5} fill={color}>
+                    <title>{`${s.name}, ${detail.axes[i]} : ${nf(v, "%")}`}</title>
+                  </circle>
+                ),
+              )}
+            </g>
+          );
+        })}
+      </svg>
+      <p className="timeline-legend">
+        {detail.series.map((s, si) => (
+          <span key={s.name}>
+            <span className="legend-swatch" style={{ background: RADAR_COLORS[si % RADAR_COLORS.length] }} />
+            {s.name}
+          </span>
+        ))}
+        {detail.note && <span>{detail.note}</span>}
+      </p>
+      <details>
+        <summary className="muted">Voir les valeurs en tableau</summary>
+        <DataTable columns={["Indicateur", ...detail.series.map((s) => s.name)]} rows={detail.axes.map((a, i) => [a, ...detail.series.map((s) => nf(s.values[i], "%"))])} />
+      </details>
+    </figure>
+  );
+}

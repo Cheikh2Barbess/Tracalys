@@ -1302,3 +1302,6 @@ form label { max-width: 100%; min-width: 0; }
 .detail-fold > summary { cursor: pointer; color: var(--text-2); font-size: 0.9em; display: inline-flex; gap: 6px; align-items: center; list-style: none; }
 .detail-fold[open] > summary svg { transform: rotate(90deg); }
 @media (max-width: 760px) { .bullet-row { grid-template-columns: 1fr; } }
+.chart-scroll { overflow-x: auto; }
+.chart-svg text.halo { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+@media print { .chart-scroll { overflow: visible; } .chart-scroll svg { width: 100% !important; height: auto; } }

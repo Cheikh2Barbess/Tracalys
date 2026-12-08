@@ -135,7 +135,7 @@ def test_equipment_view_has_timeline_pareto_and_the_lot_in_progress(client_a, or
     timeline = next(d for d in body["detail"] if d["kind"] == "timeline")
     kinds = {item["kind"] for lane in timeline["lanes"] for item in lane["items"]}
     assert {"run", "unplanned", "planned"} <= kinds
-    pareto = next(d for d in body["detail"] if d["kind"] == "bars")
+    pareto = next(d for d in body["detail"] if d["kind"] == "pareto")
     assert pareto["bars"][0]["label"] == "Nettoyage ou changement de fruit (planifié)"
     assert pareto["bars"][0]["href"].startswith("/arrets?")
     cut = next(s for s in body["stops"] if s["cause_code"] == "coupure_courant")
@@ -160,7 +160,7 @@ def test_line_stops_tile_has_timeline_and_clickable_pareto(client_a, orchard, re
     tiles = {t["code"]: t for t in client_a.get("/api/v1/dashboard/").json()["tiles"]}
     detail = tiles["line_stops"]["detail"]
     assert any(d["kind"] == "timeline" for d in detail)
-    bars = next(d for d in detail if d["kind"] == "bars")
+    bars = next(d for d in detail if d["kind"] == "pareto")
     assert all(b["href"].startswith("/arrets?cause=") for b in bars["bars"])
 
 

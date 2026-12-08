@@ -188,7 +188,8 @@ def tile_mttr(ctx):
         status=ctx.status("mttr_hours", mttr), threshold=threshold, source=source,
         subtitle=f"{len(breakdowns)} panne(s) sur {len(per_equipment)} équipement(s)",
         detail=[
-            {"kind": "bars", "title": "Temps moyen de réparation par équipement", "unit": "h", "bars": bars},
+            {"kind": "bars", "title": "Temps moyen de réparation par équipement", "unit": "h",
+             "bars": sorted(bars, key=lambda b: -b["value"])},
             _table("Par équipement", ["Équipement", "Pannes", "MTTR", "MTBF"], rows),
             _table("Par cause", ["Cause", "Pannes", "Durée moyenne"],
                    [[c, len(h), _fmt(sum(h, Decimal("0")) / len(h), "h")] for c, h in per_cause.items()]),

@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { Status, StatusBadge, StatusIcon, STATUS_META } from "@/components/Status";
+import { BoxGroup, BoxPlot, BulletChart, BulletItem, LorenzChart, LorenzDetail, ParetoBar, ParetoChart } from "@/components/BusinessCharts";
 
 export type Cell = string | number | { text: string | number; status: Status };
 export type Point = { x: string; y: number | null };
@@ -24,8 +25,13 @@ export type WaterfallStep = { code: string; label: string; value: number | null;
 // Frise : une ligne par equipement, des plages de temps colorees par nature (marche, arret planifie ou non).
 export type TimelineItem = { start: string; end: string; kind: string; label: string; href?: string };
 // aggregate : "sum" (kilos par periode), "mean" (pourcentages, heures), "cumul" (total qui s'accumule).
+// fold : courbe d'evolution gardee mais repliee sous le graphique principal.
 export type Detail =
-  | { kind: "line"; title: string; unit: string; series: Series[]; aggregate?: "sum" | "mean" | "cumul" }
+  | { kind: "line"; title: string; unit: string; series: Series[]; aggregate?: "sum" | "mean" | "cumul"; fold?: boolean }
+  | { kind: "pareto"; title: string; unit: string; bars: ParetoBar[] }
+  | { kind: "bullet"; title: string; unit: string; items: BulletItem[] }
+  | { kind: "boxplot"; title: string; unit: string; groups: BoxGroup[]; shared_scale: boolean }
+  | LorenzDetail
   | { kind: "bars"; title: string; unit: string; bars: Bar[] }
   | { kind: "table"; title: string; columns: string[]; rows: Cell[][] }
   | { kind: "tabs"; title: string; tabs: { label: string; details: Detail[] }[] }
@@ -74,6 +80,34 @@ function highlightIndex(series: Series[], aggregate: string) {
 // Reponse a la question du graphique, tiree des valeurs affichees (rien d'invente).
 export function answer(detail: Detail): string | null {
   if (detail.kind === "tabs") return null;
+  if (detail.kind === "pareto") {
+    if (!detail.bars.length) return null;
+    const top = detail.bars[0];
+    const vital = detail.bars.findIndex((b) => (b.cumul_pct ?? 0) >= 80) + 1 || detail.bars.length;
+    return `${top.label} en tête : ${nf(top.value, detail.unit)}, soit ${nf(top.cumul_pct, "%")} du total. ${vital} cause(s) sur ${detail.bars.length} font 80 %`;
+  }
+  if (detail.kind === "bullet") {
+    const items = detail.items.filter((i) => i.value !== null);
+    if (!items.length) return null;
+    if (items.length === 1) {
+      const it = items[0];
+      return `${it.label} : ${nf(it.value, detail.unit)}${it.status && it.status !== "info" ? `, ${STATUS_META[it.status].label}` : ""}`;
+    }
+    const off = items.filter((i) => i.status === "warn" || i.status === "bad");
+    if (!off.length) return `${items.length} sur ${items.length} dans la zone OK`;
+    return `${items.length - off.length} sur ${items.length} dans la zone OK, hors zone : ${off.map((i) => i.label).slice(0, 3).join(", ")}${off.length > 3 ? "…" : ""}`;
+  }
+  if (detail.kind === "boxplot") {
+    if (!detail.groups.length) return null;
+    if (detail.groups.length === 1) {
+      const g = detail.groups[0];
+      return `Médiane ${nf(g.median, detail.unit)}, la moitié des mesures entre ${nf(g.q1)} et ${nf(g.q3, detail.unit)}`;
+    }
+    return `Médianes : ${detail.groups.slice(0, 4).map((g) => `${g.label} ${nf(g.median, detail.unit)}`).join(", ")}`;
+  }
+  if (detail.kind === "lorenz") {
+    return `Les ${detail.top_count} plus gros ${detail.who} sur ${detail.count} livrent ${nf(detail.top_share, "%")} des ${detail.unit}`;
+  }
   if (detail.kind === "waterfall") {
     const get = (code: string) => detail.steps.find((s) => s.code === code)?.value ?? null;
     const target = get("target"), real = get("real"), loss = get("stop_loss");
@@ -536,6 +570,16 @@ function Tabs({ detail }: { detail: Extract<Detail, { kind: "tabs" }> }) {
 
 export function DetailView({ detail }: { detail: Detail }) {
   if (detail.kind === "tabs") return <Tabs detail={detail} />;
+  if (detail.kind === "line" && detail.fold) {
+    return (
+      <details className="detail-fold">
+        <summary>
+          <Icon name="chevron-right" size={14} /> Voir l&apos;évolution dans le temps : {detail.title.toLocaleLowerCase("fr")}
+        </summary>
+        <DetailView detail={{ ...detail, fold: false }} />
+      </details>
+    );
+  }
   const text = detail.kind === "table" ? null : answer(detail);
   return (
     <section className="detail-block">
@@ -548,6 +592,10 @@ export function DetailView({ detail }: { detail: Detail }) {
         <h3 className="detail-answer">{detail.title}</h3>
       )}
       {detail.kind === "line" && <LineChart series={detail.series} unit={detail.unit} aggregate={detail.aggregate} />}
+      {detail.kind === "pareto" && <ParetoChart bars={detail.bars} unit={detail.unit} />}
+      {detail.kind === "bullet" && <BulletChart items={detail.items} unit={detail.unit} />}
+      {detail.kind === "boxplot" && <BoxPlot groups={detail.groups} unit={detail.unit} sharedScale={detail.shared_scale} />}
+      {detail.kind === "lorenz" && <LorenzChart detail={detail} />}
       {detail.kind === "bars" && <Bars bars={detail.bars} unit={detail.unit} />}
       {detail.kind === "table" && <DataTable columns={detail.columns} rows={detail.rows} />}
       {detail.kind === "waterfall" && <Waterfall steps={detail.steps} unit={detail.unit} />}

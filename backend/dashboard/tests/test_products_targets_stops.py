@@ -82,6 +82,8 @@ def test_target_tile_compares_actual_to_target_to_date(client_a, orchard, chain)
     set_month_target(client_a, orchard["dried"], "10000")
     target = tiles(client_a)["targets"]
     assert target["status"] == BAD and target["threshold"]["code"] == "target_attainment_pct"
+    bullet = next(d for d in target["detail"] if d["kind"] == "bullet")["items"][0]
+    assert bullet["target"] == 100 and bullet["status"] == BAD and "195 kg" in bullet["note"]
     month = next(d for d in target["detail"] if d["kind"] == "table")
     assert "Écart" in " ".join(month["columns"]) and "195 kg" in str(month["rows"])
     set_month_target(client_a, orchard["dried"], "1")
@@ -135,8 +137,9 @@ def test_line_stops_tile_by_cause_and_equipment(client_a, orchard):
     stops = tiles(client_a)["line_stops"]
     assert stops["value"] == 3 and stops["unit"] == "h"  # heures non planifiees
     assert "2 h planifiées" in stops["subtitle"]
-    bars = [d for d in stops["detail"] if d["kind"] == "bars"]
+    bars = [d for d in stops["detail"] if d["kind"] == "pareto"]
     assert {b["label"] for b in bars[0]["bars"]} == {"Coupure de courant", "Nettoyage ou changement de fruit (planifié)"}
+    assert bars[0]["bars"][-1]["cumul_pct"] == 100
     assert stops["status"] == OK
 
 

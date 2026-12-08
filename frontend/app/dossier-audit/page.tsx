@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useSession } from "@/components/AppShell";
+import { BoxGroup, BoxPlot } from "@/components/BusinessCharts";
 import { Bars, LineChart, Series } from "@/components/Charts";
 import { errorText } from "@/components/Codes";
 import { Icon } from "@/components/Icon";
@@ -15,7 +16,8 @@ import { api } from "@/lib/api";
 type Table = { title: string; columns: string[]; rows: string[][]; note: string };
 type Chart =
   | { kind: "line"; title: string; unit: string; series: Series[]; aggregate?: string }
-  | { kind: "bars"; title: string; unit: string; bars: { label: string; value: number }[] };
+  | { kind: "bars"; title: string; unit: string; bars: { label: string; value: number }[] }
+  | { kind: "boxplot"; title: string; unit: string; groups: BoxGroup[]; shared_scale: boolean };
 type Section = {
   code: string;
   title: string;
@@ -74,7 +76,9 @@ function SectionView({ s, index }: { s: Section; index: number }) {
           {s.charts.map((c) => (
             <figure key={c.title} className="dossier-chart">
               <figcaption>{c.title}</figcaption>
-              {c.kind === "line" ? <LineChart series={c.series} unit={c.unit} aggregate={c.aggregate || "sum"} /> : <Bars bars={c.bars} unit={c.unit} />}
+              {c.kind === "line" && <LineChart series={c.series} unit={c.unit} aggregate={c.aggregate || "sum"} />}
+              {c.kind === "bars" && <Bars bars={c.bars} unit={c.unit} />}
+              {c.kind === "boxplot" && <BoxPlot groups={c.groups} unit={c.unit} sharedScale={c.shared_scale} />}
             </figure>
           ))}
           {s.tables.map((t) => (

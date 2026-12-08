@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 from django.utils import timezone
 
 from catalog.models import Article
+from dashboard import charts
 from dashboard.indicators import BAD, INFO, OK, WARN, worst
 from dashboard.models import ProductionTarget
 from lots.models import Movement, QualityCheck
@@ -533,6 +534,7 @@ def tile_targets(ctx):
              for a, art in data.articles.items()}
     unit = {a: art.base_unit for a, art in data.articles.items()}
     rows, statuses, total_real, total_target = [], [], Decimal("0"), Decimal("0")
+    bullets = []
     for a in sorted(data.articles, key=lambda k: label[k]):
         month_target = data.monthly[a].get(month0)
         if month_target is None:
@@ -546,6 +548,13 @@ def tile_targets(ctx):
         total_target += to_date
         rows.append([label[a], _fmt(month_target, unit[a]), _fmt(to_date, unit[a]), _fmt(real, unit[a]),
                      _fmt(real - to_date, unit[a]), _cell(_fmt(pct, "%"), status)])
+        if to_date:
+            # Bullet en % de la cible a date : les produits n'ont pas la meme echelle en kilos.
+            bullets.append(charts.bullet_item(
+                label[a], pct, status=status, target=100, target_label="Cible à date",
+                zones=charts.threshold_zones(threshold, max(120, float(pct or 0) * 1.05)),
+                top=max(120, float(pct or 0) * 1.05),
+                note=f"{_fmt(real, unit[a])} pour {_fmt(to_date, unit[a])} à date"))
     month_table = {"kind": "table", "title": f"Ce mois-ci ({_month_label(month0.year, month0.month)}), à la date du jour",
                    "columns": ["Produit", "Cible du mois", "Cible à date", "Réel à date", "Écart", "Atteinte"],
                    "rows": rows}
@@ -601,7 +610,9 @@ def tile_targets(ctx):
         status=worst(statuses), threshold=threshold, scope="now", source=source,
         link={"href": "/dashboard/ecart", "label": "Expliquer l'écart : produit, équipement, arrêt"},
         subtitle=(f"En retard : {', '.join(behind)}" if behind else "Tous les produits sont dans la cible à date"),
-        detail=[month_table, {"kind": "tabs", "title": "Comparer par jour, semaine, mois ou saison", "tabs": tabs}],
+        detail=[*([charts.bullet("Ce mois-ci : réel en % de la cible à date, par produit", "%", bullets)]
+                  if bullets else []),
+                month_table, {"kind": "tabs", "title": "Comparer par jour, semaine, mois ou saison", "tabs": tabs}],
     )
 
 
@@ -670,15 +681,14 @@ def tile_line_stops(ctx):
         "line_stops", "Arrêts de ligne", value=_num(unplanned), unit="h", value_label="d'arrêt non planifié",
         status=status, threshold=threshold, source=source, subtitle=" · ".join(parts),
         detail=[
-            {"kind": "bars", "title": "Pareto des causes : heures d'arrêt, la plus lourde d'abord (clic : les arrêts)",
-             "unit": "h",
-             "bars": [{"label": k[0], "value": _num(v), "href": stops_href(cause=cause_codes[k], days=ctx.days)}
-                      for k, v in sorted(by_cause.items(), key=lambda kv: -kv[1])]},
+            charts.pareto("Pareto des causes : heures d'arrêt, la plus lourde d'abord (clic : les arrêts)", "h",
+                          [{"label": k[0], "value": _num(v), "href": stops_href(cause=cause_codes[k], days=ctx.days)}
+                           for k, v in by_cause.items()]),
             {"kind": "bars", "title": "Heures d'arrêt par équipement (clic : les arrêts)", "unit": "h",
              "bars": [{"label": k, "value": _num(v), "href": stops_href(equipment=equipment_ids[k], days=ctx.days)}
                       for k, v in sorted(by_equipment.items(), key=lambda kv: -kv[1])]},
             stop_timeline(ctx, stops),
-            ctx.line("Heures d'arrêt par période, planifiées ou non", "h", by_bucket),
+            charts.fold(ctx.line("Heures d'arrêt par période, planifiées ou non", "h", by_bucket)),
             {"kind": "table", "title": "Arrêts de la période",
              "columns": ["Début", "Fin", "Durée", "Équipement", "Site", "Cause", "Type", "Déclaré par"], "rows": rows},
         ],

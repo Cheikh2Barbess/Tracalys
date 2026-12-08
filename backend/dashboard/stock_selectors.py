@@ -18,6 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from catalog.models import Article
+from dashboard import charts
 from dashboard.indicators import BAD, INFO, OK, WARN, worst
 from dashboard.models import StockLevel
 from dashboard.product_selectors import _fmt
@@ -75,6 +76,22 @@ def level_status(stock, level):
     if level.maximum is not None and stock > level.maximum:
         return WARN, "Surstock"
     return OK, "Dans les seuils"
+
+
+def level_bullet(name, stock, level, status, unit):
+    """Bullet d'un article : la barre = stock utilisable, le fond = zones des seuils de l'Admin
+    (rouge sous le minimum, jaune sous la securite, vert jusqu'au maximum, jaune au-dela)."""
+    bounds = [v for v in (level.minimum, level.safety, level.maximum, stock) if v is not None]
+    top = float(max(bounds)) * 1.15 if bounds and max(bounds) else 1
+    zones, start = [], 0.0
+    for bound, st in ((level.minimum, BAD), (level.safety, WARN), (level.maximum, OK)):
+        if bound is not None and float(bound) > start:
+            zones.append({"from": start, "to": float(bound), "status": st})
+            start = float(bound)
+    zones.append({"from": start, "to": top, "status": WARN if level.maximum is not None else OK})
+    marks = [{"label": lab, "value": v} for lab, v in (("Minimum", level.minimum), ("Sécurité", level.safety),
+                                                      ("Maximum", level.maximum)) if v is not None]
+    return charts.bullet_item(f"{name} ({unit})", stock, status=status, zones=zones, marks=marks, top=top)
 
 
 def cover_days(stock, daily):
@@ -145,7 +162,10 @@ def tile_stock_levels(ctx):
         "stock_levels", title, value=len(out), unit="articles", value_label="hors seuils",
         status=worst([r[0] for r in rated]), scope="now", source=source, subtitle=subtitle,
         link={"href": "/dashboard/stocks", "label": "Régler les seuils"},
-        detail=[_table("Stock par article", ["Article", "Stock utilisable", "Minimum", "Sécurité", "Maximum",
+        detail=[charts.bullet("Stock utilisable face aux seuils, par article", "",
+                              [level_bullet(a.name, stock[a.id], level, status, _unit(a))
+                               for status, a, level, label, days in rated]),
+                _table("Stock par article", ["Article", "Stock utilisable", "Minimum", "Sécurité", "Maximum",
                                               "Couverture", "État"], rows)],
     )
 
@@ -180,7 +200,11 @@ def tile_fefo(ctx):
              f"{d.older_lot.code} (date {d.older_lot.expiry_date:%d/%m/%Y})", f"{d.days_earlier} j",
              _fmt(-d.movement.quantity, _unit(d.lot.article))]
             for d in sorted(deviations.values(), key=lambda d: d.movement.occurred_at, reverse=True)[:50]]
-    detail = [ctx.line("Sorties dans l'ordre FEFO", "%", {"FEFO respecté": series}, kind="avg")]
+    status = ctx.status("fefo_respect_pct", pct)
+    detail = [charts.bullet("Sorties dans l'ordre FEFO face au seuil de l'entreprise", "%", [charts.bullet_item(
+                  "FEFO respecté", pct, status=status, target=threshold["green"], target_label="Seuil vert",
+                  zones=charts.threshold_zones(threshold, 100), top=100)]),
+              charts.fold(ctx.line("Sorties dans l'ordre FEFO", "%", {"FEFO respecté": series}, kind="avg"))]
     if rows:
         detail.append(_table("Écarts au FEFO", ["Date", "Sortie", "Article", "Lot pris", "Lot plus ancien disponible",
                                                 "Avance", "Quantité"], rows))

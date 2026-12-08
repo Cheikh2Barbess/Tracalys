@@ -16,6 +16,7 @@ import random
 from decimal import Decimal
 
 from catalog.models import Article, Partner
+from dashboard import charts
 from dashboard.indicators import BAD, INFO, OK, WARN
 from dashboard.models import DashboardOption
 from production.models import Equipment
@@ -95,20 +96,39 @@ def tile_oee(ctx):
     from dashboard.selectors import _fmt, _table
 
     gen, dryers = _Gen(ctx, "fx_oee"), _dryers(ctx)
-    rows, values, series = [], [], {}
+    rows, values, series, parts = [], [], {}, []
     for name in dryers:
         series[name], oee = _around(ctx, gen, name, gen.num(48, 70, name, "trs"), 8)
         # TRS = disponibilite x performance x qualite : la performance se deduit des deux autres.
         a, q = gen.num(82, 95, name, "a"), gen.num(93, 99.5, name, "q")
         p = round(oee * 10000 / (a * q), 1)
         values.append(oee)
+        parts.append((a, p, q))
         rows.append([name, _fmt(a, "%"), _fmt(p, "%"), _fmt(q, "%"), _fmt(oee, "%")])
     value = round(sum(values) / len(values), 1)
+    # Cascade des pertes : 100 % du temps d'ouverture, puis ce que chaque facteur fait perdre (moyenne des sechoirs).
+    a, p, q = (sum(x[k] for x in parts) / len(parts) for k in range(3))
+    # Fin de cascade = TRS de la tuile : la qualite moyenne fixe le palier avant elle (moyenne de produits).
+    after_a, after_p = a, value * 100 / q
+    waterfall = {"kind": "waterfall", "unit": "%", "title": "Du temps d'ouverture au TRS : ce que chaque perte enlève",
+                 "steps": [
+                     {"code": "open", "label": "Temps d'ouverture", "value": 100, "total": True, "estimate": False,
+                      "note": "Base 100 %"},
+                     {"code": "availability", "label": "Pertes de disponibilité", "value": round(after_a - 100, 1),
+                      "total": False, "estimate": False, "note": "Arrêts (pannes, réglages)"},
+                     {"code": "performance", "label": "Pertes de performance", "value": round(after_p - after_a, 1),
+                      "total": False, "estimate": False, "note": "Cadence sous la cadence théorique"},
+                     {"code": "quality", "label": "Pertes de qualité", "value": round(value - after_p, 1),
+                      "total": False, "estimate": False, "note": "Kilos non conformes"},
+                     {"code": "oee", "label": "TRS", "value": value, "total": True, "estimate": False,
+                      "note": "Disponibilité × performance × qualité"},
+                 ]}
     return _fictive(ctx.tile(
         "fx_oee", "TRS des séchoirs", value=value, unit="%", status=_level(value, 65, 50),
         subtitle="Disponibilité × performance × qualité, moyenne des séchoirs",
         detail=[
-            ctx.line("TRS par séchoir", "%", series, kind="avg"),
+            waterfall,
+            charts.fold(ctx.line("TRS par séchoir", "%", series, kind="avg")),
             _table("TRS par séchoir", ["Séchoir", "Disponibilité", "Performance", "Qualité", "TRS"], rows),
         ],
     ), "Calcul prévu : temps de marche, cadence théorique et kilos conformes, par séchoir.")

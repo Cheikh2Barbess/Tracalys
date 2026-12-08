@@ -422,6 +422,38 @@ def shipment_documents(shipment, lines):
     return OK, "Documents saisis"
 
 
+def finished_lot_funnel(ctx):
+    """Entonnoir des lots de produit fini fabriques sur la periode : controles, conformes, expedies.
+    Un lot est controle (ou conforme) s'il a lui-meme un controle, ou si tous ses lots parents en ont un (palette)."""
+    from lots.models import LotLink
+    from shipping.models import ShipmentLine
+
+    lots = {r.output_lot_id for r in ctx.runs if r.output_lot.article.article_type == Article.Type.FINI}
+    if not lots:
+        return None
+    checks = QualityCheck.objects.filter(lot__isnull=False).values_list("lot_id", "result")
+    checked, conforming = set(), set()
+    for lot_id, result in checks:
+        checked.add(lot_id)
+        if result == QualityCheck.Result.CONFORME:
+            conforming.add(lot_id)
+    parents = defaultdict(list)
+    for parent, child, kind in LotLink.objects.filter(child_lot_id__in=lots).values_list(
+            "parent_lot_id", "child_lot_id", "parent_lot__article__article_type"):
+        if kind != Article.Type.EMBALLAGE:
+            parents[child].append(parent)
+    with_check = {i for i in lots if _has_conforming_check(i, checked, parents)}
+    ok = {i for i in with_check if _has_conforming_check(i, conforming, parents)}
+    shipped = set(ShipmentLine.objects.filter(lot_id__in=ok, movement__reversed_by__isnull=True)
+                  .values_list("lot_id", flat=True))
+    return charts.funnel("Lots de produit fini fabriqués sur la période : contrôlés, conformes, expédiés", "lots", [
+        {"label": "Fabriqués", "value": len(lots)},
+        {"label": "Contrôlés", "value": len(with_check)},
+        {"label": "Conformes", "value": len(ok)},
+        {"label": "Expédiés, au moins en partie", "value": len(shipped)},
+    ], note="Un lot fabriqué en fin de période peut encore attendre son contrôle ou son conteneur.")
+
+
 def tile_shipped(ctx):
     source = "Expéditions enregistrées (écran Expéditions), hors lignes annulées."
     found = []
@@ -449,12 +481,44 @@ def tile_shipped(ctx):
         "shipped", "Expédié", value=_num(total), unit="kg", status=status, source=source,
         subtitle=f"{len(containers)} conteneur(s), {len({s.customer_id for s, _ in found})} client(s)"
         + (f", {late_docs} avec un document manquant" if late_docs else ", documents complets"),
-        detail=[
-            ctx.line("Kilos expédiés par période", "kg", by_bucket),
+        detail=[d for d in [
+            finished_lot_funnel(ctx),
+            charts.fold(ctx.line("Kilos expédiés par période", "kg", by_bucket)),
             _table("Expéditions et documents", ["Départ", "Conteneur", "Client", "Produits", "Kilos", "Documents"],
                    rows),
-        ],
+        ] if d],
     )
+
+
+def material_flow_sankey(runs, shipped, title, *, origin=None):
+    """Sankey des kilos : d'ou vient la matiere de chaque etape (reception ou etape precedente), ce qu'elle perd
+    (dechets, eau evaporee), et ce qui part en expedition. runs : declarations d'etape non annulees.
+    shipped : [(lot, kilos)]. Seuls les articles en kg comptent (pas les emballages ni les unites)."""
+    origin = origin if origin is not None else dict(ProductionRun.objects.values_list("output_lot_id", "step"))
+    label = lambda lot_id: _origin_label(origin.get(lot_id, RECEPTION))  # noqa: E731
+    flows, losses = defaultdict(Decimal), defaultdict(Decimal)
+    inputs = (ProductionInput.objects.filter(run_id__in=[r.id for r in runs], lot__article__base_unit=Article.Unit.KG)
+              .exclude(lot__article__article_type=Article.Type.EMBALLAGE)
+              .values_list("run_id", "lot_id", "quantity"))
+    by_run = {r.id: r for r in runs}
+    consumed = defaultdict(Decimal)
+    for run_id, lot_id, qty in inputs:
+        step = STEP_LABELS[by_run[run_id].step]
+        source = label(lot_id)
+        if source != step:  # une reprise dans la meme etape n'est pas un flux
+            flows[(source, step)] += qty
+        consumed[run_id] += qty
+    for r in runs:
+        if consumed[r.id] and _kg(r.output_lot):
+            losses[STEP_LABELS[r.step]] += max(consumed[r.id] - r.output_quantity, Decimal("0"))
+    for lot, qty in shipped:
+        if lot.article.base_unit == Article.Unit.KG:
+            flows[(label(lot.id), "Expédié")] += qty
+    links = [{"source": s, "target": t, "value": v} for (s, t), v in flows.items()]
+    links += [{"source": s, "target": "Pertes et eau évaporée", "value": v} for s, v in losses.items()]
+    return charts.sankey(title, "kg", links, note=(
+        "Kilos consommés par chaque étape selon l'étape d'où sort le lot, pertes (déchets et eau évaporée au "
+        "séchage) et kilos expédiés. La différence restante est en stock ou en cours."))
 
 
 def tile_yields(ctx):
@@ -500,7 +564,12 @@ def tile_yields(ctx):
         "yields", "Rendements", value=_num(pct), unit="%", status=status, threshold=threshold, source=source,
         value_label="dans la fourchette" if pct is not None else "Aucune fourchette renseignée",
         subtitle=" · ".join(parts) if parts else f"{len(ctx.runs)} déclaration(s), aucune au séchage",
-        detail=[
+        detail=[d for d in [
+            material_flow_sankey(ctx.runs, [(line.lot, line.quantity) for s in ctx.shipments for line in s.lines.all()
+                                            if not hasattr(line.movement, "reversed_by")
+                                            and ctx.keeps(line.lot.article_id)],
+                                 "Flux matière de la période : de la réception à l'expédition, avec les pertes",
+                                 origin=ctx.lot_origin_step),
             # Dispersion des sechages par produit, face a la fourchette de l'article. Chaque produit a sa propre
             # echelle (la coco seche a 50 %, la mangue a 6 %).
             *([charts.boxplot("Rendement du séchage : dispersion des déclarations par produit (zone : fourchette "
@@ -517,7 +586,7 @@ def tile_yields(ctx):
                    [[_when(r.ended_at), STEP_LABELS[r.step], r.equipment.code if r.equipment else "Aucun",
                      r.output_lot.code, _cell(_fmt(r.yield_pct, "%"), BAD),
                      f"{_fmt(r.yield_min_pct)} à {_fmt(r.yield_max_pct)} %"] for r in outside]),
-        ],
+        ] if d],
     )
 
 
@@ -716,6 +785,15 @@ def tile_bottleneck(ctx):
         status=ctx.status("step_wait_hours", avg[worst_step]),
         subtitle=f"Étape la plus attendue : {STEP_LABELS[worst_step]}",
         detail=[
+            charts.vsm("Flux de valeur : attente avant chaque étape (triangle), durée de l'étape (boîte), stock en "
+                       "sortie", [
+                           {"label": STEP_LABELS[s], "wait_h": avg.get(s), "process_h":
+                               sum(durations[s]) / len(durations[s]) if durations[s] else None,
+                            "runs": counts[s], "stock_kg": stock_kg.get(s),
+                            "status": ctx.status("step_wait_hours", avg[s]) if s in avg else INFO}
+                           for s in sorted(set(durations) | set(avg), key=lambda s: order.get(s, 99))],
+                       note=(f"Stock reçu en attente d'une première étape : {_fmt(stock_kg[RECEPTION], 'kg')}."
+                             if stock_kg.get(RECEPTION) else "")),
             _bars("Attente moyenne avant chaque étape", "h",
                   [{"label": STEP_LABELS[s], "value": _num(avg[s]), "status": ctx.status("step_wait_hours", avg[s])}
                    for s in steps]),
@@ -1034,6 +1112,37 @@ def tile_actions(ctx):
     )
 
 
+def sites_radar(ctx, sites):
+    """Radar des sites sur quatre indicateurs en % (plus c'est haut, mieux c'est), calcules sur la periode."""
+    from lots.services import is_late
+
+    count = {site.id: defaultdict(lambda: [0, 0]) for site in sites}  # [bons, total] par indicateur
+
+    def add(site_id, key, good):
+        if site_id in count:
+            count[site_id][key][0] += bool(good)
+            count[site_id][key][1] += 1
+
+    for r in ctx.runs:
+        if r.yield_status in ("conforme", "bas", "haut"):
+            add(r.site_id, "yield", r.yield_status == "conforme")
+        add(r.site_id, "on_time", not r.late)
+    for c in ctx.checks:
+        add(c.lot.site_id, "qc", c.result == QualityCheck.Result.CONFORME)
+    for m in ctx.receptions:
+        if m.lot.reception_visual_ok is not None:
+            add(m.lot.site_id, "reception", m.lot.reception_visual_ok)
+        add(m.lot.site_id, "on_time", not (bool(m.late_reason_code)
+                                           or is_late(occurred_at=m.occurred_at, created_at=m.created_at)))
+    keys = [("yield", "Rendements dans la fourchette"), ("qc", "Contrôles qualité conformes"),
+            ("reception", "Réceptions conformes"), ("on_time", "Saisies à l'heure")]
+    return charts.radar("Profil des sites : quatre indicateurs en %, plus c'est loin du centre, mieux c'est", "%",
+                        [label for _, label in keys],
+                        [{"name": site.name, "values": [_pct(*count[site.id][k]) if count[site.id][k][1] else None
+                                                        for k, _ in keys]} for site in sites],
+                        note="Un axe sans donnée pour un site (aucune mesure sur la période) reste vide.")
+
+
 def tile_sites(ctx):
     """Comparaison des sites (vue groupe). Affichee seulement sans filtre de site et avec au moins deux sites."""
     source = ("Saisies de chaque site sur la période : réceptions, déclarations de séchage, expéditions (hors "
@@ -1080,13 +1189,14 @@ def tile_sites(ctx):
         "sites", "Sites", value=len(sites), unit="sites", status=worst(statuses) if statuses else INFO,
         scope="now", source=source,
         subtitle=", ".join(f"{site.name} : {_fmt(stat[site.id]['dried'], 'kg')} séchés" for site in sites),
-        detail=[
+        detail=[d for d in [
+            sites_radar(ctx, sites),
             _bars("Kilos séchés par site (clic : le tableau de bord du site)", "kg",
                   [{"label": site.name, "value": _num(stat[site.id]["dried"]), "href": f"/dashboard?site={site.id}"}
                    for site in sites]),
             _table("Comparaison des sites", ["Site", "Reçu", "Séché", "Expédié", "Arrêts en cours", "Lots bloqués",
                                              "Saisies du jour"], rows),
-        ],
+        ] if d],
     )
 
 

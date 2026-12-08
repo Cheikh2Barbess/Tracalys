@@ -102,7 +102,7 @@ def test_shipment_of_organic_product_without_inspection_certificate_is_red(clien
     assert ship(client_a, orchard, [(c1, "10")], export_document_ref="").status_code == 201
     shipped = tiles(client_a)["shipped"]
     assert shipped["status"] == BAD
-    assert "COI" in str(shipped["detail"][1]["rows"])
+    assert "COI" in str(next(d for d in shipped["detail"] if d["kind"] == "table")["rows"])
 
 
 def test_blocked_lot_turns_the_tile_yellow_then_red(client_a, chain, tenant_a):
@@ -135,7 +135,10 @@ def test_bottleneck_is_the_step_with_the_longest_wait(client_a, orchard, receive
     assert response.status_code == 201, response.json()
     bottleneck = tiles(client_a)["bottleneck"]
     assert bottleneck["status"] == OK and "Séchage" in bottleneck["value_label"]
-    assert bottleneck["detail"][0]["bars"][0]["label"] == "Séchage"
+    assert next(d for d in bottleneck["detail"] if d["kind"] == "bars")["bars"][0]["label"] == "Séchage"
+    vsm = bottleneck["detail"][0]
+    assert vsm["kind"] == "vsm" and vsm["steps"][0]["label"] == "Séchage" and vsm["steps"][0]["runs"] == 1
+    assert vsm["lead_h"] == vsm["wait_h"] + vsm["process_h"]
 
 
 def test_operator_sees_what_waits_for_the_next_step(tenant_a, orchard, receive_fresh):

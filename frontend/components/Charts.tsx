@@ -12,7 +12,10 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { Status, StatusBadge, StatusIcon, STATUS_META } from "@/components/Status";
-import { BoxGroup, BoxPlot, BulletChart, BulletItem, LorenzChart, LorenzDetail, ParetoBar, ParetoChart } from "@/components/BusinessCharts";
+import {
+  BoxGroup, BoxPlot, BulletChart, BulletItem, FunnelChart, FunnelDetail, LorenzChart, LorenzDetail, ParetoBar, ParetoChart,
+  RadarChart, RadarDetail, SankeyChart, SankeyDetail, VsmChart, VsmDetail,
+} from "@/components/BusinessCharts";
 
 export type Cell = string | number | { text: string | number; status: Status };
 export type Point = { x: string; y: number | null };
@@ -32,6 +35,10 @@ export type Detail =
   | { kind: "bullet"; title: string; unit: string; items: BulletItem[] }
   | { kind: "boxplot"; title: string; unit: string; groups: BoxGroup[]; shared_scale: boolean }
   | LorenzDetail
+  | SankeyDetail
+  | FunnelDetail
+  | VsmDetail
+  | RadarDetail
   | { kind: "bars"; title: string; unit: string; bars: Bar[] }
   | { kind: "table"; title: string; columns: string[]; rows: Cell[][] }
   | { kind: "tabs"; title: string; tabs: { label: string; details: Detail[] }[] }
@@ -104,6 +111,30 @@ export function answer(detail: Detail): string | null {
       return `Médiane ${nf(g.median, detail.unit)}, la moitié des mesures entre ${nf(g.q1)} et ${nf(g.q3, detail.unit)}`;
     }
     return `Médianes : ${detail.groups.slice(0, 4).map((g) => `${g.label} ${nf(g.median, detail.unit)}`).join(", ")}`;
+  }
+  if (detail.kind === "sankey") {
+    const shipped = detail.nodes.find((n) => n.name === "Expédié");
+    const loss = detail.nodes.find((n) => /^Pertes/.test(n.name));
+    const start = detail.nodes.filter((n) => n.column === 0).reduce((a, n) => a + n.value, 0);
+    return `${nf(start, detail.unit)} entrés dans le flux${loss ? `, ${nf(loss.value, detail.unit)} perdus ou évaporés` : ""}${shipped ? `, ${nf(shipped.value, detail.unit)} expédiés` : ""}`;
+  }
+  if (detail.kind === "funnel") {
+    const last = detail.stages[detail.stages.length - 1];
+    if (!last) return null;
+    return `${round(last.value)} ${detail.unit} sur ${round(detail.stages[0].value)} arrivent au bout : ${last.label.toLocaleLowerCase("fr")} (${nf(last.pct_first, "%")})`;
+  }
+  if (detail.kind === "vsm") {
+    if (!detail.steps.length) return null;
+    const worst = detail.steps.reduce((a, s) => ((s.wait_h ?? 0) > (a.wait_h ?? 0) ? s : a));
+    return `Délai total ${nf(detail.lead_h, "h")}, dont ${nf(detail.va_pct, "%")} de transformation. Plus longue attente : avant ${worst.label} (${nf(worst.wait_h, "h")})`;
+  }
+  if (detail.kind === "radar") {
+    const avg = (s: { values: (number | null)[] }) => {
+      const v = s.values.filter((x): x is number => x !== null);
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
+    };
+    const best = detail.series.reduce((a, s) => (avg(s) > avg(a) ? s : a));
+    return `${best.name} a le meilleur profil : ${nf(avg(best), "%")} en moyenne sur les axes renseignés`;
   }
   if (detail.kind === "lorenz") {
     return `Les ${detail.top_count} plus gros ${detail.who} sur ${detail.count} livrent ${nf(detail.top_share, "%")} des ${detail.unit}`;
@@ -596,6 +627,10 @@ export function DetailView({ detail }: { detail: Detail }) {
       {detail.kind === "bullet" && <BulletChart items={detail.items} unit={detail.unit} />}
       {detail.kind === "boxplot" && <BoxPlot groups={detail.groups} unit={detail.unit} sharedScale={detail.shared_scale} />}
       {detail.kind === "lorenz" && <LorenzChart detail={detail} />}
+      {detail.kind === "sankey" && <SankeyChart detail={detail} />}
+      {detail.kind === "funnel" && <FunnelChart detail={detail} />}
+      {detail.kind === "vsm" && <VsmChart detail={detail} />}
+      {detail.kind === "radar" && <RadarChart detail={detail} />}
       {detail.kind === "bars" && <Bars bars={detail.bars} unit={detail.unit} />}
       {detail.kind === "table" && <DataTable columns={detail.columns} rows={detail.rows} />}
       {detail.kind === "waterfall" && <Waterfall steps={detail.steps} unit={detail.unit} />}

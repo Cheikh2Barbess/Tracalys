@@ -94,7 +94,9 @@ def test_organic_material_balance_and_yields(client_a, orchard, tenant_a, admin_
     assert fact(bilan, "Matière première bio reçue") == "500,0 kg"
     yields = rows(bilan, "Rendements par étape")
     assert yields[0][0] == "Séchage" and yields[0][6] == "7,0 %"
-    assert bilan["charts"][0]["series"][0]["name"] == "Matière bio reçue"
+    line = next(c for c in bilan["charts"] if c["kind"] == "line")
+    assert line["series"][0]["name"] == "Matière bio reçue"
+    assert any(c["kind"] == "sankey" for c in bilan["charts"])
 
 
 def test_traceability_test_both_ways_hides_producer_names(client_a, orchard, tenant_a, admin_a):

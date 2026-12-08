@@ -17,6 +17,7 @@ from events.services import publish_event
 from lots import reasons, selectors
 from lots.models import (
     ApprovalRequest, Downgrade, FefoDeviation, Lot, LotLink, LotTransfer, Movement, QualityCheck, ReceptionPallet,
+    ReceptionSort,
 )
 from production.pipeline import module_active, require_module
 from tenants.models import User
@@ -862,3 +863,73 @@ def cancel_request(*, tenant_id, user, request_id):
                  new_values=_approval_values(req))
     publish_event(tenant_id=tenant_id, event_type="approval.cancelled", payload={"approval_id": str(req.id)})
     return req
+
+
+# Tri a la reception -----------------------------------------------------------------------------------------------
+
+SORT_FIELDS = ("ripe_quantity", "unripe_quantity", "rotten_quantity", "damaged_quantity")
+
+
+def _sort_values(s):
+    return {
+        "source_lot_id": str(s.source_lot_id),
+        "ripe_lot_id": str(s.ripe_lot_id) if s.ripe_lot_id else None,
+        "unripe_lot_id": str(s.unripe_lot_id) if s.unripe_lot_id else None,
+        **{f: str(getattr(s, f)) for f in SORT_FIELDS},
+        "occurred_at": s.occurred_at.isoformat(), "late_reason_code": s.late_reason_code,
+    }
+
+
+@transaction.atomic
+def sort_reception(*, tenant_id, user, lot_id, ripe_quantity=None, unripe_quantity=None, rotten_quantity=None,
+                   damaged_quantity=None, occurred_at=None, late_reason_code="", late_comment=""):
+    """Tri d'entree d'un lot recu (matiere premiere) : pourris et abimes ecartes, murs vers le lavage, pas murs
+    vers le murissement. Les murs et les pas murs deviennent chacun un lot enfant du lot recu, meme article, meme
+    statut bio, meme variete et date de recolte. Le reste non trie reste dans le lot recu (tri en plusieurs fois)."""
+    require_module("tri_entree", field="lot")
+    values = {f: v or Decimal("0") for f, v in zip(SORT_FIELDS, (ripe_quantity, unripe_quantity, rotten_quantity,
+                                                                  damaged_quantity))}
+    if any(v < 0 or v != v.quantize(THOUSANDTH) for v in values.values()):
+        raise ValidationError({"ripe_quantity": ["Quantités positives, 3 décimales au maximum."]})
+    total = sum(values.values(), Decimal("0"))
+    if total == 0:
+        raise ValidationError({"ripe_quantity": ["Saisissez au moins une quantité triée."]})
+    occurred_at, late_reason_code, late_comment = check_entry_time(occurred_at, late_reason_code, late_comment)
+    lot = _lock(lot_id)
+    errors = {}
+    if lot.article.article_type != Article.Type.MATIERE:
+        errors["lot"] = ["Le tri à la réception porte sur un lot de matière première."]
+    elif LotLink.objects.filter(child_lot=lot).exists():
+        errors["lot"] = [f"Le lot {lot.code} vient déjà d'un tri ou d'une étape : triez le lot reçu."]
+    if user.site_id and lot.site_id != user.site_id:
+        errors["lot"] = [f"Le lot {lot.code} n'est pas sur votre site."]
+    if errors:
+        raise ValidationError(errors)
+    unit = lot.article.get_base_unit_display()
+    label = (f"Tri à la réception : {values['ripe_quantity']} {unit} mûrs, {values['unripe_quantity']} {unit} pas "
+             f"mûrs, {values['rotten_quantity']} {unit} pourris, {values['damaged_quantity']} {unit} abîmés")
+    record_exit(tenant_id=tenant_id, user=user, lot_id=lot.id, movement_type=Movement.Type.CONSOMMATION,
+                quantity=total, occurred_at=occurred_at, reason=label, late_reason_code=late_reason_code,
+                late_comment=late_comment)
+    children = {}
+    for field in ("ripe_quantity", "unripe_quantity"):
+        if values[field]:
+            child = create_lot(
+                tenant_id=tenant_id, user=user, article=lot.article, quantity=values[field],
+                entry_type=Movement.Type.PRODUCTION, supplier=lot.supplier, supplier_lot_code=lot.supplier_lot_code,
+                date_type=lot.date_type, expiry_date=lot.expiry_date, occurred_at=occurred_at,
+                organic_status=lot.organic_status, parcel=lot.parcel, site=lot.site, late_reason_code=late_reason_code,
+                late_comment=late_comment, variety=lot.variety, harvest_date=lot.harvest_date,
+            )
+            link_lots(tenant_id=tenant_id, user=user, parent=lot, child=child)
+            children[field] = child
+    row = ReceptionSort.objects.create(
+        tenant_id=tenant_id, source_lot=lot, ripe_lot=children.get("ripe_quantity"),
+        unripe_lot=children.get("unripe_quantity"), occurred_at=occurred_at, user=user,
+        late_reason_code=late_reason_code, late_comment=late_comment, **values,
+    )
+    record_audit(tenant_id=tenant_id, user=user, action="create", entity=row, new_values=_sort_values(row))
+    publish_event(tenant_id=tenant_id, event_type="lot.sorted", payload={
+        "sort_id": str(row.id), "lot_id": str(lot.id), **{f: str(v) for f, v in values.items()},
+    })
+    return row

@@ -389,3 +389,23 @@ def downgradable_lots(*, user):
         .filter(balance__gt=0)
     )
     return on_user_site(qs, user)[:300]
+
+
+# Tri a la reception -----------------------------------------------------------------------------------------------
+
+def reception_sorts(*, user, limit=100):
+    from lots.models import ReceptionSort
+
+    qs = ReceptionSort.objects.select_related(
+        "source_lot__article", "source_lot__supplier", "source_lot__variety", "ripe_lot", "unripe_lot", "user",
+    ).order_by("-occurred_at")
+    return on_user_site(qs, user, "source_lot__site_id")[:limit]
+
+
+def sortable_lots(*, user):
+    """Lots recus (matiere premiere, sans lot parent) disponibles avec du stock : ce qui reste a trier."""
+    qs = (
+        lots().filter(status=Lot.Status.DISPONIBLE, article__article_type=Article.Type.MATIERE, balance__gt=0)
+        .exclude(pk__in=LotLink.objects.values("child_lot_id"))
+    )
+    return on_user_site(qs, user)[:300]

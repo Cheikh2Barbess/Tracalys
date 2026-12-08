@@ -77,6 +77,7 @@ const NAV: NavItem[] = [
   { href: "/pipeline", icon: "workflow", label: "Pipeline", hint: "Les 8 blocs, du producteur au conteneur" },
   { href: "/tracabilite", icon: "scan-search", label: "Traçabilité", hint: "Recherche amont et aval", roles: ["admin", "qualite", "production", "lecture"] },
   { href: "/receptions", icon: "truck", label: "Réceptions", hint: "Enregistrer une livraison", roles: ["admin", "qualite", "production", "operateur"] },
+  { href: "/tri", icon: "sliders-horizontal", label: "Tri à la réception", hint: "Pourris, abîmés, mûrs vers le lavage, pas mûrs vers le mûrissement", roles: ["admin", "qualite", "production", "operateur"], module: "tri_entree" },
   { href: "/production", icon: "factory", label: "Production", hint: "Déclarer une étape (mûrissement, séchage, cartons, palette)", roles: ["admin", "production", "operateur"] },
   { href: "/four", icon: "thermometer", label: "Fiche four", hint: "Chariots, claies, température et humidité", roles: ["admin", "production", "operateur", "qualite", "lecture"], module: "releves_sechoir" },
   { href: "/actions", icon: "list-checks", label: "Actions", hint: "Alertes et actions : qui fait quoi, pour quand" },

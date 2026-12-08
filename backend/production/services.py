@@ -17,7 +17,7 @@ from catalog.models import Article, OrganicStatus
 from events.services import publish_event
 from lots import reasons as lot_reasons
 from lots import services as lots
-from lots.models import Lot, LotLink, Movement
+from lots.models import Lot, LotLink, Movement, ReceptionSort
 from production import reasons
 from production.models import (
     DryerTrolley,
@@ -166,6 +166,17 @@ def _check_no_mixing(input_lots):
         ]})
 
 
+def _check_unripe_route(step, input_lots):
+    """Tri a la reception : un lot classe « pas mûr » part au mûrissement, pas au lavage ni ailleurs."""
+    if step == ProductionRun.Step.MURISSEMENT:
+        return
+    unripe = [lot for lot in input_lots if ReceptionSort.objects.filter(unripe_lot=lot).exists()]
+    if unripe:
+        raise ValidationError({"inputs": [
+            f"Le lot {unripe[0].code} a été trié « pas mûr » à la réception : il passe d'abord par le mûrissement."
+        ]})
+
+
 @transaction.atomic
 def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantity, output_unit=None, equipment=None,
                 site=None, started_at=None, ended_at=None, waste_quantity=None, waste_code="", waste_comment="",
@@ -242,6 +253,7 @@ def declare_run(*, tenant_id, user, step, inputs, output_article, output_quantit
             ]})
     status = output_organic_status([lot for lot, _ in locked])
     _check_no_mixing([lot for lot, _ in locked])
+    _check_unripe_route(step, [lot for lot, _ in locked])
     if step != ProductionRun.Step.CALIBRAGE:
         matter = [lot for lot, _ in locked if lot.article.article_type != Article.Type.EMBALLAGE]
         same = matter and len({lot.caliber_id for lot in matter}) == 1

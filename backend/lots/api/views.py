@@ -14,6 +14,8 @@ from core.api import TenantAPIView
 from lots import reasons, selectors, services
 from lots.api.serializers import (
     ApprovalCreateSerializer,
+    ReceptionSortCreateSerializer,
+    ReceptionSortSerializer,
     DowngradeCreateSerializer,
     DowngradeSerializer,
     QualityCheckCreateSerializer,
@@ -467,5 +469,35 @@ class DowngradeOptionsView(TenantAPIView):
             "lots": LotSerializer(selectors.downgradable_lots(user=request.user), many=True).data,
             "articles": [{"id": str(a.id), "code": a.code, "name": a.name, "base_unit": a.base_unit} for a in targets],
             "reasons": reasons.as_options(reasons.DOWNGRADE),
+            "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
+        })
+
+
+class ReceptionSortListView(TenantAPIView):
+    """Tri a la reception : pourris et abimes ecartes, murs vers le lavage, pas murs vers le murissement."""
+
+    permission_classes = [IsAuthenticated, LotPermission]
+
+    @extend_schema(responses={200: ReceptionSortSerializer(many=True)})
+    def get(self, request):
+        return Response(ReceptionSortSerializer(selectors.reception_sorts(user=request.user), many=True).data)
+
+    @extend_schema(request=ReceptionSortCreateSerializer, responses={201: ReceptionSortSerializer})
+    def post(self, request):
+        serializer = ReceptionSortCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        lot = selectors.lot_to_act_on_or_404(user=request.user, lot_id=data.pop("lot"))
+        row = services.sort_reception(tenant_id=request.user.tenant_id, user=request.user, lot_id=lot.id, **data)
+        return Response(ReceptionSortSerializer(row).data, status=status.HTTP_201_CREATED)
+
+
+class ReceptionSortOptionsView(TenantAPIView):
+    permission_classes = [IsAuthenticated, LotPermission]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        return Response({
+            "lots": LotSerializer(selectors.sortable_lots(user=request.user), many=True).data,
             "late_reasons": reasons.as_options(reasons.LATE_ENTRY),
         })

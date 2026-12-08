@@ -448,7 +448,7 @@ def _origins(found):
     On remonte la genealogie en partageant chaque lot au prorata : une declaration qui a produit 100 kg dont 40 kg
     ont servi ici apporte 40 % de chacun de ses lots consommes. Un transfert ou un declassement passe la quantite
     telle quelle au lot source. Retour : liste (par declaration) de {lot_id: quantite}."""
-    from lots.models import Downgrade, LotTransfer
+    from lots.models import Downgrade, LotTransfer, ReceptionSort
 
     result = [dict() for _ in found]
     frontier = []
@@ -468,6 +468,8 @@ def _origins(found):
         moved = {t.lot_id: t.source_lot_id for t in LotTransfer.objects.filter(lot_id__in=ids)
                  if t.source_lot_id != t.lot_id}
         moved.update({d.lot_id: d.source_lot_id for d in Downgrade.objects.filter(lot_id__in=ids)})
+        for s in ReceptionSort.objects.filter(Q(ripe_lot_id__in=ids) | Q(unripe_lot_id__in=ids)):
+            moved.update({child: s.source_lot_id for child in (s.ripe_lot_id, s.unripe_lot_id) if child})
         following = []
         for index, lot_id, amount in frontier:
             run = producing.get(lot_id)

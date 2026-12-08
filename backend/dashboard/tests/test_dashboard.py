@@ -252,7 +252,7 @@ def test_current_state_tile_has_no_comparison(client_a, chain):
 
 def test_curves_say_how_values_are_grouped(client_a, tenant_a, admin_a, orchard):
     _receive_at(tenant_a, admin_a, orchard, "500", days_ago=2)
-    line = tiles(client_a, days=30)["received"]["detail"][0]
+    line = next(d for d in tiles(client_a, days=30)["received"]["detail"] if d["kind"] == "line")
     assert line["kind"] == "line" and line["aggregate"] == "sum"
 
 

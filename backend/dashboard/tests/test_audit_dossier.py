@@ -149,6 +149,8 @@ def test_controls_and_nonconformities(client_a, orchard, tenant_a, admin_a):
     controls = section(body, "controles")
     assert fact(controls, "Non conformes") == "1"
     assert rows(controls, "Contrôles de la période")[0][4] == "18,5 %"
+    box = next(c for c in controls["charts"] if c["kind"] == "boxplot")
+    assert box["groups"][0]["median"] == 18.5 and box["groups"][0]["n"] == 1
     nc = section(body, "non_conformites")
     assert rows(nc, "Contrôles non conformes")[0][1] == dried.code
     assert rows(nc, "Lots bloqués aujourd'hui")[0][0] == dried.code

@@ -21,6 +21,7 @@ from django.http import Http404
 from django.utils import timezone
 
 from catalog.models import Article
+from dashboard import charts
 from dashboard.product_selectors import Targets, _fmt, _month_start, _num, _week_start, stops_href
 from lots.models import Lot
 from production import selectors as production_selectors
@@ -277,9 +278,9 @@ def pareto(stops, unit="h", **href_params):
     for s in stops:
         by_cause[s.cause_label] += s.duration_hours
         codes[s.cause_label] = s.cause_code
-    return {"kind": "bars", "unit": unit, "title": "Pareto des causes : heures d'arrêt, la plus lourde d'abord",
-            "bars": [{"label": label, "value": _num(v), "href": stops_href(cause=codes[label], **href_params)}
-                     for label, v in sorted(by_cause.items(), key=lambda kv: -kv[1])]}
+    return charts.pareto("Pareto des causes : heures d'arrêt, la plus lourde d'abord", unit,
+                         [{"label": label, "value": _num(v), "href": stops_href(cause=codes[label], **href_params)}
+                          for label, v in by_cause.items()])
 
 
 def equipment(ctx_status, period, article_id, equipment_id, site=None):

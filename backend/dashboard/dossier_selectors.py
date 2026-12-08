@@ -29,6 +29,7 @@ from rest_framework.exceptions import ValidationError
 from actions import reasons as action_reasons
 from actions.models import Action
 from catalog.models import Article, OrganicStatus, Parcel, Partner
+from dashboard import charts as business_charts
 from lots import reasons as lot_reasons
 from lots import selectors as lot_selectors
 from lots.models import ApprovalRequest, Downgrade, Lot, Movement, QualityCheck
@@ -605,6 +606,14 @@ def _controls_section(scope):
             if limit is not None:
                 s["band"] = {"min": 0, "max": float(limit)}
             series.append(s)
+        groups = []
+        for article in sorted({c.lot.article for c in measured}, key=lambda a: a.code):
+            values = [getattr(c, field) for c in measured if c.lot.article_id == article.id]
+            groups.append({"label": article.name, "values": values,
+                           "high": getattr(article, spec) if spec else None})
+        charts.append(business_charts.boxplot(f"{title} : dispersion par produit (trait rouge : limite de la "
+                                              "spécification)" if spec else f"{title} : dispersion par produit",
+                                              "" if field == "aw" else "%", groups, shared_scale=False))
         charts.append({"kind": "line", "title": title, "unit": "" if field == "aw" else "%", "series": series,
                        "aggregate": "max"})
     return {

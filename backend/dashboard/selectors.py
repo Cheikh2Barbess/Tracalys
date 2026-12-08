@@ -20,7 +20,7 @@ from django.utils import timezone
 from actions import selectors as action_selectors
 from catalog.models import Article, OrganicStatus, Parcel
 from core.sites import site_options  # noqa: F401 (reprise par les vues et le rapport)
-from dashboard import fictive_selectors, product_selectors, reliability_selectors, shift_selectors, stock_selectors
+from dashboard import charts, fictive_selectors, product_selectors, reliability_selectors, shift_selectors, stock_selectors
 from dashboard.filters import FILTERABLE, TITLES, Filters
 from dashboard.filters import options as filter_options
 from dashboard.indicators import BAD, INFO, OK, STATUS_LABELS, THRESHOLDS, WARN, defaults, status_for, worst
@@ -305,7 +305,10 @@ def _table(title, columns, rows):
     return {"kind": "table", "title": title, "columns": columns, "rows": rows}
 
 
-def _bars(title, unit, bars):
+def _bars(title, unit, bars, *, sort=False):
+    # sort : barres horizontales triees, la plus grande en haut (quand l'ordre n'a pas de sens metier).
+    if sort:
+        bars = sorted(bars, key=lambda b: -(b["value"] or 0))
     return {"kind": "bars", "title": title, "unit": unit, "bars": bars}
 
 
@@ -357,14 +360,19 @@ def tile_received(ctx):
     return _tile(
         "received", "Matière reçue", value=_num(total), unit="kg", source=source,
         subtitle=f"{len(rows)} livraison(s), {len(by_producer)} fournisseur(s)",
-        detail=[
-            ctx.line("Kilos reçus par période et par produit", "kg", by_article),
+        detail=[d for d in [
+            charts.lorenz("Concentration des apports : part des kilos selon la part des fournisseurs", "kg",
+                          [{"value": p["kg"]} for p in by_producer.values()], who="fournisseurs"),
+            _bars("Kilos reçus par fournisseur (15 premiers)", "kg",
+                  [{"label": n, "value": _num(p["kg"])} for n, p in producers[:15]]),
             _bars("Kilos reçus par statut bio", "kg",
-                  [{"label": ORGANIC_LABELS.get(k, "Non renseigné"), "value": _num(v)} for k, v in by_status.items()]),
+                  [{"label": ORGANIC_LABELS.get(k, "Non renseigné"), "value": _num(v)} for k, v in by_status.items()],
+                  sort=True),
+            charts.fold(ctx.line("Kilos reçus par période et par produit", "kg", by_article)),
             _table("Kilos reçus par fournisseur", ["Fournisseur", "Parcelles", "Livraisons", "Kilos"],
                    [[n, ", ".join(sorted(p["parcels"])) or "Aucune", p["n"], _fmt(p["kg"], "kg")]
                     for n, p in producers]),
-        ],
+        ] if d],
     )
 
 
@@ -386,8 +394,9 @@ def tile_produced(ctx):
         "produced", "Produit séché", value=_num(total), unit="kg", source=source,
         subtitle=", ".join(f"{name} {_fmt(kg, 'kg')}" for name, kg in sorted(per_article.items(), key=lambda kv: -kv[1])),
         detail=[
-            ctx.line("Kilos séchés par période et par produit", "kg", by_article),
-            _bars("Kilos séchés par produit", "kg", [{"label": k, "value": _num(v)} for k, v in per_article.items()]),
+            _bars("Kilos séchés par produit", "kg", [{"label": k, "value": _num(v)} for k, v in per_article.items()],
+                  sort=True),
+            charts.fold(ctx.line("Kilos séchés par période et par produit", "kg", by_article)),
             _table("Par séchoir", ["Séchoir", "Site", "Déclarations", "Kilos séchés"],
                    [[k, v["site"] or "Aucun", v["n"], _fmt(v["kg"], "kg")] for k, v in sorted(by_equipment.items())]),
         ],
@@ -458,7 +467,9 @@ def tile_yields(ctx):
     pct = _pct(in_range, len(rated))
     drying = [r for r in ctx.runs if r.step == ProductionRun.Step.SECHAGE and r.input_quantity]
     per_article, curve, bands = defaultdict(lambda: [Decimal("0"), Decimal("0")]), defaultdict(lambda: defaultdict(list)), {}
+    spread = defaultdict(list)
     for r in drying:
+        spread[r.output_lot.article.name].append(r.yield_pct)
         article = r.output_lot.article
         per_article[article.name][0] += r.input_quantity
         per_article[article.name][1] += r.output_quantity
@@ -490,10 +501,17 @@ def tile_yields(ctx):
         value_label="dans la fourchette" if pct is not None else "Aucune fourchette renseignée",
         subtitle=" · ".join(parts) if parts else f"{len(ctx.runs)} déclaration(s), aucune au séchage",
         detail=[
-            # Une courbe par produit : chacun a son echelle (la coco seche a 50 %, la mangue a 6 %).
-            *[ctx.line(f"Rendement du séchage, {name} (bande : fourchette de l'article)" if name in bands
+            # Dispersion des sechages par produit, face a la fourchette de l'article. Chaque produit a sa propre
+            # echelle (la coco seche a 50 %, la mangue a 6 %).
+            *([charts.boxplot("Rendement du séchage : dispersion des déclarations par produit (zone : fourchette "
+                              "de l'article)", "%",
+                              [{"label": name, "values": spread[name], "low": bands.get(name, {}).get("min"),
+                                "high": bands.get(name, {}).get("max")} for name in sorted(spread)],
+                              shared_scale=False)] if spread else []),
+            # Une courbe par produit, repliee : l'evolution dans le temps.
+            *[charts.fold(ctx.line(f"Rendement du séchage, {name} (bande : fourchette de l'article)" if name in bands
                        else f"Rendement du séchage, {name} (pas de fourchette dans l'article)", "%", {name: curve[name]},
-                       kind="mean", bands=bands) for name in sorted(curve)],
+                       kind="mean", bands=bands)) for name in sorted(curve)],
             _table("Par étape", ["Étape", "Déclarations", "Consommé", "Produit", "Rendement", "Écarts"], steps),
             _table("Déclarations hors fourchette", ["Fin", "Étape", "Équipement", "Lot produit", "Rendement", "Fourchette"],
                    [[_when(r.ended_at), STEP_LABELS[r.step], r.equipment.code if r.equipment else "Aucun",
@@ -539,12 +557,24 @@ def tile_qc(ctx):
         by_bucket["Conformes (%)"][ctx.bucket(_local_date(c.checked_at))].append(
             Decimal(100 if c.result == QualityCheck.Result.CONFORME else 0))
     bad = [c for c in ctx.checks if c.result != QualityCheck.Result.CONFORME]
+    failed = defaultdict(int)
+    for c in bad:
+        for label in _failed_criteria(c) or ["Critère non renseigné"]:
+            failed[label] += 1
+    status = ctx.status("qc_conformity_pct", pct)
+    detail = [charts.bullet("Contrôles conformes face au seuil de l'entreprise", "%", [charts.bullet_item(
+        "Contrôles conformes", pct, status=status, target=threshold["green"], target_label="Seuil vert",
+        zones=charts.threshold_zones(threshold, 100), top=100)])]
+    if failed:
+        detail.append(charts.pareto("Pareto des critères non conformes : nombre de contrôles", "contrôles",
+                                    [{"label": k, "value": v} for k, v in failed.items()]))
     return _tile(
         "qc", "Contrôles qualité conformes", value=_num(pct), unit="%", threshold=threshold, source=source,
-        status=ctx.status("qc_conformity_pct", pct),
+        status=status,
         subtitle=f"{len(ctx.checks)} contrôle(s), {len(bad)} non conforme(s)",
         detail=[
-            ctx.line("Part des contrôles conformes par période", "%", by_bucket, kind="mean"),
+            *detail,
+            charts.fold(ctx.line("Part des contrôles conformes par période", "%", by_bucket, kind="mean")),
             _table("Contrôles non conformes", ["Date", "Lot", "Article", "Critères non conformes", "Humidité"],
                    [[_when(c.checked_at), c.lot.code, c.lot.article.name,
                      _cell(", ".join(_failed_criteria(c)) or "Aucun", BAD),
@@ -567,7 +597,10 @@ def tile_moisture(ctx):
         "moisture", "Humidité mesurée", value=len(measured), unit="mesures", status=worst(statuses), source=source,
         subtitle=" · ".join(f"{name} : moyenne {_fmt(sum(v) / len(v), '%')}" for name, v in per_article.items()),
         detail=[
-            ctx.line("Humidité moyenne par période et par produit", "%", curve, kind="mean"),
+            charts.boxplot("Humidité mesurée : dispersion par produit", "%",
+                           [{"label": name, "values": v} for name, v in sorted(per_article.items())],
+                           shared_scale=False),
+            charts.fold(ctx.line("Humidité moyenne par période et par produit", "%", curve, kind="mean")),
             _table("Dernières mesures", ["Date", "Lot", "Article", "Humidité", "Critère humidité"],
                    [[_when(c.checked_at), c.lot.code, c.lot.article.name, _fmt(c.moisture_pct, "%"),
                      _cell("Non conforme", BAD) if c.checks.get("humidite") == "nok" else _cell("Conforme", OK)]
@@ -588,7 +621,7 @@ def tile_blocked(ctx):
         threshold=threshold, scope="now", source=source,
         subtitle="Aucun lot bloqué" if not blocked else ", ".join(sorted({lot.article.name for lot in blocked})),
         detail=[
-            _bars("Lots bloqués par motif", "lots", [{"label": k, "value": v} for k, v in by_reason.items()]),
+            _bars("Lots bloqués par motif", "lots", [{"label": k, "value": v} for k, v in by_reason.items()], sort=True),
             _table("Lots bloqués", ["Lot", "Article", "Site", "Stock", "Motif"],
                    [[lot.code, lot.article.name, lot.site.name if lot.site else "Aucun",
                      _fmt(lot.balance, lot.article.base_unit), _cell(lot.block_reason or lot.block_code, BAD)]
@@ -746,7 +779,8 @@ def tile_stock(ctx):
         value_label="disponibles",
         subtitle=f"{_fmt(sum(blocked.values(), Decimal('0')), 'kg')} bloqués" if blocked else "Aucun produit fini bloqué",
         detail=[
-            _bars("Kilos disponibles par produit", "kg", [{"label": k, "value": _num(v)} for k, v in available.items()]),
+            _bars("Kilos disponibles par produit", "kg", [{"label": k, "value": _num(v)} for k, v in available.items()],
+                  sort=True),
             _table("Par produit", ["Produit", "Disponible", "Bloqué"],
                    [[n, _fmt(available.get(n, 0), "kg"), _cell(_fmt(blocked[n], "kg"), BAD) if blocked.get(n) else "0 kg"]
                     for n in names]),
@@ -958,7 +992,7 @@ def tile_alerts(ctx):
                   f"{len(uncovered)} sans action" if uncovered else "Toutes ont une action ouverte"),
         link={"href": "/actions", "label": "Voir les alertes et créer une action"},
         detail=[
-            _bars("Alertes par type", "alertes", [{"label": k, "value": v} for k, v in by_kind.items()]),
+            _bars("Alertes par type", "alertes", [{"label": k, "value": v} for k, v in by_kind.items()], sort=True),
             _table("Alertes, la plus grave d'abord", ["Alerte", "Détail", "Action ouverte"],
                    [[_cell(a["title"], a["status"]), a["detail"],
                      _cell("Aucune", BAD) if a["open_action"] is None else
@@ -990,7 +1024,7 @@ def tile_actions(ctx):
         scope="now", source=source, subtitle=subtitle,
         link={"href": "/actions", "label": "Ouvrir l'écran Actions"},
         detail=[
-            _bars("Actions ouvertes par type", "actions", [{"label": k, "value": v} for k, v in by_type.items()]),
+            _bars("Actions ouvertes par type", "actions", [{"label": k, "value": v} for k, v in by_type.items()], sort=True),
             _table("Actions ouvertes, échéance la plus proche d'abord",
                    ["Échéance", "Type", "Objet", "Responsable", "Statut"],
                    [[_cell(_day(a.due_date), BAD if a.late else None), a.type_label, a.subject,

@@ -319,3 +319,37 @@ class Downgrade(TenantModel):
         verbose_name = "déclassement"
         constraints = [models.CheckConstraint(condition=Q(quantity__gt=0), name="downgrade_quantity_positive")]
         indexes = [models.Index(fields=["tenant", "occurred_at"])]
+
+
+class ReceptionSort(TenantModel):
+    """Tri d'entree apres la reception. INSERTION SEULE.
+
+    Rappel du proprietaire (08/12/2026) : a la reception, les mangues sont triees. Les pourries et les abimees sont
+    ecartees. Les pas mures partent au murissement, les mures vont au lavage. Chaque classe gardee devient un lot
+    enfant du lot recu (genealogie et rappel suivis). Les ecarts restent comptes par classe, pour le rendement.
+    """
+
+    source_lot = models.ForeignKey(Lot, on_delete=models.PROTECT, related_name="sorts")
+    ripe_lot = models.OneToOneField(Lot, on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name="sorted_as_ripe")
+    unripe_lot = models.OneToOneField(Lot, on_delete=models.PROTECT, null=True, blank=True,
+                                      related_name="sorted_as_unripe")
+    ripe_quantity = models.DecimalField("mûrs, vers le lavage", max_digits=18, decimal_places=3, default=0)
+    unripe_quantity = models.DecimalField("pas mûrs, vers le mûrissement", max_digits=18, decimal_places=3,
+                                          default=0)
+    rotten_quantity = models.DecimalField("pourris, écartés", max_digits=18, decimal_places=3, default=0)
+    damaged_quantity = models.DecimalField("abîmés, écartés", max_digits=18, decimal_places=3, default=0)
+    occurred_at = models.DateTimeField("date réelle du tri")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+")
+    late_reason_code = models.CharField("motif de saisie tardive (code)", max_length=40, blank=True)
+    late_comment = models.TextField("précision sur la saisie tardive", blank=True)
+
+    class Meta:
+        verbose_name = "tri à la réception"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(ripe_quantity__gte=0, unripe_quantity__gte=0, rotten_quantity__gte=0,
+                            damaged_quantity__gte=0),
+                name="reception_sort_quantities_positive"),
+        ]
+        indexes = [models.Index(fields=["tenant", "occurred_at"])]

@@ -401,3 +401,52 @@ class DowngradeSerializer(serializers.Serializer):
 
     def get_late(self, obj):
         return bool(obj.late_reason_code)
+
+
+class ReceptionSortCreateSerializer(serializers.Serializer):
+    lot = serializers.UUIDField(help_text="Lot reçu à trier (matière première).")
+    ripe_quantity = serializers.DecimalField(max_digits=15, decimal_places=3, required=False, default=0,
+                                             help_text="Mûrs, vers le lavage. Unité de base du lot.")
+    unripe_quantity = serializers.DecimalField(max_digits=15, decimal_places=3, required=False, default=0,
+                                               help_text="Pas mûrs, vers le mûrissement.")
+    rotten_quantity = serializers.DecimalField(max_digits=15, decimal_places=3, required=False, default=0)
+    damaged_quantity = serializers.DecimalField(max_digits=15, decimal_places=3, required=False, default=0)
+    occurred_at = serializers.DateTimeField(required=False, allow_null=True)
+    late_reason_code = serializers.ChoiceField(choices=list(reasons.LATE_ENTRY), required=False, allow_blank=True,
+                                               default="")
+    late_comment = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class ReceptionSortSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    source_lot_id = serializers.UUIDField()
+    source_lot_code = serializers.CharField(source="source_lot.code")
+    supplier_lot_code = serializers.CharField(source="source_lot.supplier_lot_code")
+    supplier_name = serializers.CharField(source="source_lot.supplier.name", default=None)
+    article_name = serializers.CharField(source="source_lot.article.name")
+    variety = serializers.CharField(source="source_lot.variety.label", default=None)
+    base_unit = serializers.CharField(source="source_lot.article.base_unit")
+    ripe_lot_id = serializers.UUIDField(allow_null=True)
+    ripe_lot_code = serializers.CharField(source="ripe_lot.code", default=None)
+    unripe_lot_id = serializers.UUIDField(allow_null=True)
+    unripe_lot_code = serializers.CharField(source="unripe_lot.code", default=None)
+    ripe_quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
+    unripe_quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
+    rotten_quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
+    damaged_quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
+    sorted_quantity = serializers.SerializerMethodField()
+    good_pct = serializers.SerializerMethodField()
+    occurred_at = serializers.DateTimeField()
+    username = serializers.CharField(source="user.username", default=None)
+    late = serializers.SerializerMethodField()
+
+    def get_sorted_quantity(self, obj):
+        total = obj.ripe_quantity + obj.unripe_quantity + obj.rotten_quantity + obj.damaged_quantity
+        return f"{total:.3f}"
+
+    def get_good_pct(self, obj):
+        total = obj.ripe_quantity + obj.unripe_quantity + obj.rotten_quantity + obj.damaged_quantity
+        return f"{(obj.ripe_quantity + obj.unripe_quantity) * 100 / total:.1f}" if total else None
+
+    def get_late(self, obj):
+        return bool(obj.late_reason_code)

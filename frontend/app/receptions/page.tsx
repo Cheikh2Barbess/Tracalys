@@ -37,10 +37,10 @@ type Options = {
   sites: Site[];
   carriers: { id: string; label: string }[];
   // Options de reception activables par client (ecran Pipeline).
-  options: { variete_recolte: boolean; parcelle_obligatoire: boolean; camion_transporteur: boolean; pesee_tare: boolean };
+  options: { variete_recolte: boolean; parcelle_obligatoire: boolean; camion_transporteur: boolean; pesee_tare: boolean; tri_entree: boolean };
 };
-type Pallet = { crate_count: string; pallet_tare_kg: string; fruit_weight_kg: string; waste_kg: string };
-const EMPTY_PALLET: Pallet = { crate_count: "", pallet_tare_kg: "", fruit_weight_kg: "", waste_kg: "" };
+type Pallet = { crate_count: string; pallet_tare_kg: string; fruit_weight_kg: string; waste_kg: string; ripeness: string; rotten_kg: string; damaged_kg: string };
+const EMPTY_PALLET: Pallet = { crate_count: "", pallet_tare_kg: "", fruit_weight_kg: "", waste_kg: "", ripeness: "", rotten_kg: "", damaged_kg: "" };
 type Row = {
   movement_id: string;
   lot_id: string;
@@ -153,7 +153,12 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
   const showHarvest = opt.variete_recolte && needsOrganic;
   const canWeighPallets = opt.pesee_tare && article !== undefined && article.base_unit === "kg";
   const usePallets = canWeighPallets && byPallet;
-  const palletTotal = pallets.reduce((sum, p) => sum + num(p.fruit_weight_kg) - num(p.waste_kg), 0);
+  // Tri avant la pesee (reponse du proprietaire, 08/12/2026) : chaque palette est deja mure ou pas mure, les dechets
+  // du tri sont separes en pourris et abimes. La reception cree alors les deux lots enfants.
+  const [sortedFirst, setSortedFirst] = useState(true);
+  const sortByPallet = usePallets && opt.tri_entree && sortedFirst;
+  const palletWaste = (p: Pallet) => (sortByPallet ? num(p.rotten_kg) + num(p.damaged_kg) : num(p.waste_kg));
+  const palletTotal = pallets.reduce((sum, p) => sum + num(p.fruit_weight_kg) - palletWaste(p), 0);
   const setPallet = (i: number, field: keyof Pallet, value: string) =>
     setPallets((old) => old.map((p, j) => (j === i ? { ...p, [field]: value } : p)));
   const factor = article && unit && unit !== article.base_unit ? Number(article.conversions.find((c) => c.unit_name === unit)?.factor || 0) : 1;
@@ -187,7 +192,9 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
         crate_count: dec(p.crate_count),
         pallet_tare_kg: dec(p.pallet_tare_kg),
         fruit_weight_kg: dec(p.fruit_weight_kg),
-        waste_kg: dec(p.waste_kg) || "0",
+        ...(sortByPallet
+          ? { ripeness: p.ripeness, rotten_kg: dec(p.rotten_kg) || "0", damaged_kg: dec(p.damaged_kg) || "0" }
+          : { waste_kg: dec(p.waste_kg) || "0" }),
       }));
     } else {
       payload.quantity = dec(quantity);
@@ -292,6 +299,12 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
           {usePallets ? (
             <div style={{ display: "grid", gap: 6 }}>
               <span>3. Palettes pesées</span>
+              {opt.tri_entree && (
+                <label>
+                  <input type="checkbox" checked={sortedFirst} onChange={(e) => setSortedFirst(e.target.checked)} /> Fruits triés avant la pesée (maturité
+                  par palette, pourris et abîmés séparés)
+                </label>
+              )}
               <table>
                 <thead>
                   <tr style={{ textAlign: "left" }}>
@@ -299,7 +312,15 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
                     <th>Caisses</th>
                     <th>Palette vide (kg)</th>
                     <th>Fruits (kg)</th>
-                    <th>Déchets (kg)</th>
+                    {sortByPallet ? (
+                      <>
+                        <th>Maturité</th>
+                        <th>Pourris (kg)</th>
+                        <th>Abîmés (kg)</th>
+                      </>
+                    ) : (
+                      <th>Déchets (kg)</th>
+                    )}
                     <th></th>
                   </tr>
                 </thead>
@@ -316,9 +337,29 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
                       <td>
                         <input aria-label={`Fruits palette ${i + 1}`} value={p.fruit_weight_kg} onChange={(e) => setPallet(i, "fruit_weight_kg", e.target.value)} required inputMode="decimal" style={{ width: 80 }} />
                       </td>
-                      <td>
-                        <input aria-label={`Déchets palette ${i + 1}`} value={p.waste_kg} onChange={(e) => setPallet(i, "waste_kg", e.target.value)} inputMode="decimal" style={{ width: 70 }} />
-                      </td>
+                      {sortByPallet ? (
+                        <>
+                          <td>
+                            <select aria-label={`Maturité palette ${i + 1}`} value={p.ripeness} onChange={(e) => setPallet(i, "ripeness", e.target.value)} required>
+                              <option value="" disabled>
+                                (choisir)
+                              </option>
+                              <option value="mur">Mûrs, vers le lavage</option>
+                              <option value="pas_mur">Pas mûrs, vers le mûrissement</option>
+                            </select>
+                          </td>
+                          <td>
+                            <input aria-label={`Pourris palette ${i + 1}`} value={p.rotten_kg} onChange={(e) => setPallet(i, "rotten_kg", e.target.value)} inputMode="decimal" style={{ width: 70 }} />
+                          </td>
+                          <td>
+                            <input aria-label={`Abîmés palette ${i + 1}`} value={p.damaged_kg} onChange={(e) => setPallet(i, "damaged_kg", e.target.value)} inputMode="decimal" style={{ width: 70 }} />
+                          </td>
+                        </>
+                      ) : (
+                        <td>
+                          <input aria-label={`Déchets palette ${i + 1}`} value={p.waste_kg} onChange={(e) => setPallet(i, "waste_kg", e.target.value)} inputMode="decimal" style={{ width: 70 }} />
+                        </td>
+                      )}
                       <td>
                         {pallets.length > 1 && (
                           <button type="button" onClick={() => setPallets((old) => old.filter((_, j) => j !== i))}>
@@ -337,6 +378,12 @@ function ReceptionForm({ options, onDone }: { options: Options; onDone: (lot: Cr
                 <span style={{ color: "var(--muted)" }}>
                   {pallets.length} palette{pallets.length > 1 ? "s" : ""}, {pallets.reduce((n, p) => n + num(p.crate_count), 0)} caisses, entrée en stock :{" "}
                   <strong>{withUnit(palletTotal, "kg")}</strong> (fruits moins déchets)
+                  {sortByPallet && (
+                    <>
+                      {" "}dont mûrs {withUnit(pallets.filter((p) => p.ripeness === "mur").reduce((t, p) => t + num(p.fruit_weight_kg) - palletWaste(p), 0), "kg")}, pas mûrs{" "}
+                      {withUnit(pallets.filter((p) => p.ripeness === "pas_mur").reduce((t, p) => t + num(p.fruit_weight_kg) - palletWaste(p), 0), "kg")}
+                    </>
+                  )}
                 </span>
               </span>
             </div>

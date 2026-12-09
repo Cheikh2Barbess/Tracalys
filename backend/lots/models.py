@@ -86,6 +86,16 @@ class ReceptionPallet(TenantModel):
     fruit_weight_kg = models.DecimalField("poids des fruits (kg)", max_digits=12, decimal_places=3)
     waste_kg = models.DecimalField("déchets (kg)", max_digits=12, decimal_places=3, default=0)
 
+    # Tri avant la pesee (reponse du proprietaire, 08/12/2026) : chaque palette pesee porte des fruits deja tries,
+    # murs ou pas murs. Les dechets du tri sont separes en pourris et abimes (leur somme = waste_kg).
+    class Ripeness(models.TextChoices):
+        MUR = "mur", "Mûrs (vers le lavage)"
+        PAS_MUR = "pas_mur", "Pas mûrs (vers le mûrissement)"
+
+    ripeness = models.CharField("maturité", max_length=10, choices=Ripeness.choices, blank=True)
+    rotten_kg = models.DecimalField("pourris (kg)", max_digits=12, decimal_places=3, default=0)
+    damaged_kg = models.DecimalField("abîmés (kg)", max_digits=12, decimal_places=3, default=0)
+
     class Meta:
         verbose_name = "palette pesée à la réception"
         ordering = ["number"]
@@ -96,6 +106,8 @@ class ReceptionPallet(TenantModel):
             models.CheckConstraint(condition=Q(fruit_weight_kg__gt=0), name="pallet_fruit_positive"),
             models.CheckConstraint(condition=Q(waste_kg__gte=0) & Q(waste_kg__lte=F("fruit_weight_kg")),
                                    name="pallet_waste_within_fruit"),
+            models.CheckConstraint(condition=Q(rotten_kg__gte=0) & Q(damaged_kg__gte=0),
+                                   name="pallet_sort_waste_not_negative"),
         ]
 
 
@@ -339,6 +351,9 @@ class ReceptionSort(TenantModel):
                                           default=0)
     rotten_quantity = models.DecimalField("pourris, écartés", max_digits=18, decimal_places=3, default=0)
     damaged_quantity = models.DecimalField("abîmés, écartés", max_digits=18, decimal_places=3, default=0)
+    # Vrai quand le tri est saisi palette par palette a la reception (tri avant la pesee) : pourris et abimes ne
+    # sont jamais entres dans le lot, ils sont comptes ici pour le rendement mais ne sortent pas du stock.
+    at_reception = models.BooleanField("saisi à la réception, palette par palette", default=False)
     occurred_at = models.DateTimeField("date réelle du tri")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+")
     late_reason_code = models.CharField("motif de saisie tardive (code)", max_length=40, blank=True)

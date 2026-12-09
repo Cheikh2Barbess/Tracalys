@@ -42,7 +42,7 @@ from lots.api.serializers import (
 from production.pipeline import module_active
 from tenants.models import Site, User
 
-RECEPTION_OPTIONS = ("variete_recolte", "parcelle_obligatoire", "camion_transporteur", "pesee_tare")
+RECEPTION_OPTIONS = ("variete_recolte", "parcelle_obligatoire", "camion_transporteur", "pesee_tare", "tri_entree")
 from tenants.permissions import (
     ApprovalPermission, BlockLotPermission, LotPermission, ProductionPermission, QualityCheckPermission,
     ReceptionPermission, TraceabilityPermission,

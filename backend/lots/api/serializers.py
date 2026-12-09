@@ -12,6 +12,10 @@ class ReceptionPalletInputSerializer(serializers.Serializer):
     pallet_tare_kg = serializers.DecimalField(max_digits=10, decimal_places=3, min_value=0)
     fruit_weight_kg = serializers.DecimalField(max_digits=12, decimal_places=3)
     waste_kg = serializers.DecimalField(max_digits=12, decimal_places=3, required=False, default=0, min_value=0)
+    ripeness = serializers.ChoiceField(choices=ReceptionPallet.Ripeness.choices, required=False, allow_blank=True,
+                                       default="", help_text="Tri avant la pesée : palette mûre ou pas mûre.")
+    rotten_kg = serializers.DecimalField(max_digits=12, decimal_places=3, required=False, default=0, min_value=0)
+    damaged_kg = serializers.DecimalField(max_digits=12, decimal_places=3, required=False, default=0, min_value=0)
 
 
 class ReceptionSerializer(serializers.Serializer):
@@ -197,7 +201,8 @@ class QualityCheckCreateSerializer(serializers.Serializer):
 class ReceptionPalletSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReceptionPallet
-        fields = ["number", "crate_count", "pallet_tare_kg", "fruit_weight_kg", "waste_kg"]
+        fields = ["number", "crate_count", "pallet_tare_kg", "fruit_weight_kg", "waste_kg", "ripeness", "rotten_kg",
+                  "damaged_kg"]
 
 
 class LotDetailSerializer(LotSerializer):
@@ -434,6 +439,7 @@ class ReceptionSortSerializer(serializers.Serializer):
     unripe_quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
     rotten_quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
     damaged_quantity = serializers.DecimalField(max_digits=18, decimal_places=3)
+    at_reception = serializers.BooleanField()
     sorted_quantity = serializers.SerializerMethodField()
     good_pct = serializers.SerializerMethodField()
     occurred_at = serializers.DateTimeField()

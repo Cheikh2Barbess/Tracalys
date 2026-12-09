@@ -1,4 +1,5 @@
-"""Tri a la reception (rappel du pilote, 08/12/2026) : les mangues recues sont triees. Pourris et abimes sont
+"""Tri a la reception (rappel du pilote, 08/12/2026) : les mangues recues sont triees. Le tri se fait avant la
+pesee (reponse du proprietaire) : il se saisit palette par palette a la reception, ou a l'ecran Tri apres coup. Pourris et abimes sont
 ecartes, chacun avec sa quantite. Les murs partent au lavage, les pas murs au murissement. Les deux deviennent
 des lots enfants du lot recu, pour la tracabilite et le rendement. Option activable par client."""
 
@@ -136,3 +137,75 @@ def test_isolation_other_company(client_a, client_b, orchard, receive_fresh):
     assert sort(client_a, lot).status_code == 201
     assert client_b.get(URL).json() == []
     assert client_b.get(f"{URL}options/").json()["lots"] == []
+
+
+# Tri avant la pesee (reponse du proprietaire, 08/12/2026) : saisi palette par palette a la reception -------------
+
+from lots.tests.test_reception_details import lists, payload  # noqa: E402,F401
+
+RECEPTIONS = "/api/v1/lots/receptions/"
+
+
+def sorted_pallets():
+    return [
+        {"crate_count": 40, "pallet_tare_kg": "25", "fruit_weight_kg": "800", "ripeness": "mur",
+         "rotten_kg": "10", "damaged_kg": "15"},
+        {"crate_count": 38, "pallet_tare_kg": "24", "fruit_weight_kg": "760", "ripeness": "mur", "rotten_kg": "5"},
+        {"crate_count": 20, "pallet_tare_kg": "24", "fruit_weight_kg": "400", "ripeness": "pas_mur",
+         "damaged_kg": "8"},
+    ]
+
+
+def test_reception_with_sorted_pallets_creates_ripe_and_unripe_lots(client_a, orchard, lists, tenant_a):
+    response = client_a.post(RECEPTIONS, payload(orchard, lists, quantity=None, unit=None, pallets=sorted_pallets()),
+                             format="json")
+    assert response.status_code == 201, response.json()
+    lot = response.json()
+    assert [p["ripeness"] for p in lot["pallets"]] == ["mur", "mur", "pas_mur"]
+    assert lot["pallets"][0]["waste_kg"] == "25.000"  # pourris plus abimes
+    row = client_a.get(URL).json()[0]
+    assert row["at_reception"] is True and row["source_lot_code"] == lot["code"]
+    # Murs : 800 - 25 + 760 - 5. Pas murs : 400 - 8. Ecartes : 15 pourris, 23 abimes.
+    assert (row["ripe_quantity"], row["unripe_quantity"]) == ("1530.000", "392.000")
+    assert (row["rotten_quantity"], row["damaged_quantity"]) == ("15.000", "23.000")
+    assert row["sorted_quantity"] == "1960.000"
+    with tenant_context(tenant_a.id):
+        assert selectors.lot_balance(lot["id"]) == Decimal("0")
+        assert selectors.lot_balance(row["ripe_lot_id"]) == Decimal("1530")
+        assert selectors.lot_balance(row["unripe_lot_id"]) == Decimal("392")
+    up = client_a.get(f"/api/v1/traceability/upstream/?lot={row['unripe_lot_id']}").json()
+    assert lot["code"] in str(up)
+
+
+def test_every_pallet_needs_its_ripeness(client_a, orchard, lists):
+    pallets = sorted_pallets()
+    pallets[1]["ripeness"] = ""
+    response = client_a.post(RECEPTIONS, payload(orchard, lists, quantity=None, unit=None, pallets=pallets),
+                             format="json")
+    assert response.status_code == 400
+    assert "maturité" in str(response.json())
+
+
+def test_waste_must_match_rotten_plus_damaged(client_a, orchard, lists):
+    pallets = sorted_pallets()
+    pallets[0]["waste_kg"] = "30"
+    response = client_a.post(RECEPTIONS, payload(orchard, lists, quantity=None, unit=None, pallets=pallets),
+                             format="json")
+    assert response.status_code == 400
+
+
+def test_pallet_sort_refused_when_option_off(client_a, orchard, lists, tenant_a, admin_a):
+    with tenant_context(tenant_a.id):
+        production.configure_pipeline(tenant_id=tenant_a.id, user=admin_a,
+                                      steps=[{"code": "tri_entree", "is_active": False}])
+    response = client_a.post(RECEPTIONS, payload(orchard, lists, quantity=None, unit=None, pallets=sorted_pallets()),
+                             format="json")
+    assert response.status_code == 400
+
+
+def test_non_conforming_reception_cannot_be_sorted_by_pallet(client_a, orchard, lists):
+    data = payload(orchard, lists, quantity=None, unit=None, pallets=sorted_pallets(), visual_ok=False,
+                   reason_code="temperature")
+    response = client_a.post(RECEPTIONS, data, format="json")
+    assert response.status_code == 400
+    assert "bloqué" in str(response.json())

@@ -198,7 +198,7 @@ def test_options_give_varieties_and_carriers(client_a, orchard, lists):
     assert sorted(v["label"] for v in fresh["varieties"]) == ["Amélie", "Kent"]
     assert [c["label"] for c in body["carriers"]] == ["Transports du Nord"]
     assert body["options"] == {"variete_recolte": True, "parcelle_obligatoire": False,
-                               "camion_transporteur": True, "pesee_tare": True}
+                               "camion_transporteur": True, "pesee_tare": True, "tri_entree": True}
 
 
 def test_list_values_api(client_a, orchard):

@@ -237,6 +237,9 @@ def receive_lot(*, tenant_id, user, article, supplier, supplier_lot_code="", qua
         errors["date_type"] = ["Préciser s'il s'agit d'une DLC ou d'une DDM."]
     if article.storage in (Article.Storage.REFRIGERE, Article.Storage.CONGELE) and temperature_c is None:
         errors["temperature_c"] = ["Température à réception obligatoire pour un article réfrigéré ou congelé."]
+    if not visual_ok and pallets and pallets[0].get("ripeness") and not errors.get("pallets"):
+        errors["pallets"] = ["Réception non conforme : le lot naît bloqué et ne peut pas être trié. Enregistrez "
+                             "les palettes sans maturité, puis triez à l'écran Tri après déblocage."]
     if not visual_ok and not reason_code:
         errors["reason_code"] = ["Motif obligatoire quand la réception n'est pas conforme."]
     if errors:
@@ -265,18 +268,39 @@ def receive_lot(*, tenant_id, user, article, supplier, supplier_lot_code="", qua
         pallet = ReceptionPallet.objects.create(
             tenant_id=tenant_id, lot=lot, number=number, crate_count=p["crate_count"],
             pallet_tare_kg=p["pallet_tare_kg"], fruit_weight_kg=p["fruit_weight_kg"], waste_kg=p.get("waste_kg", 0),
+            ripeness=p.get("ripeness") or "", rotten_kg=p.get("rotten_kg") or 0, damaged_kg=p.get("damaged_kg") or 0,
         )
         record_audit(tenant_id=tenant_id, user=user, action="create", entity=pallet, new_values={
             "lot_id": str(lot.id), "number": number, "crate_count": pallet.crate_count,
             "pallet_tare_kg": str(pallet.pallet_tare_kg), "fruit_weight_kg": str(pallet.fruit_weight_kg),
-            "waste_kg": str(pallet.waste_kg),
+            "waste_kg": str(pallet.waste_kg), "ripeness": pallet.ripeness, "rotten_kg": str(pallet.rotten_kg),
+            "damaged_kg": str(pallet.damaged_kg),
         })
     if pallets:
         publish_event(tenant_id=tenant_id, event_type="lot.pallets_weighed", payload={
             "lot_id": str(lot.id), "pallets": len(pallets), "crates": sum(p["crate_count"] for p in pallets),
             "waste_kg": str(sum((p.get("waste_kg", 0) for p in pallets), Decimal("0"))),
         })
+    if pallets and pallets[0].get("ripeness"):
+        _sort_pallets(tenant_id=tenant_id, user=user, lot=lot, pallets=pallets, occurred_at=occurred_at,
+                      late_reason_code=late_reason_code, late_comment=late_comment)
     return lot
+
+
+def _sort_pallets(*, tenant_id, user, lot, pallets, occurred_at, late_reason_code, late_comment):
+    """Tri avant la pesee (reponse du proprietaire, 08/12/2026) : chaque palette pesee est deja triee. Les
+    palettes mures forment le lot « murs », les pas mures le lot « pas murs », tous deux enfants du lot recu."""
+    def net(kind):
+        return sum((p["fruit_weight_kg"] - (p.get("waste_kg") or 0) for p in pallets if p["ripeness"] == kind),
+                   Decimal("0"))
+
+    values = {
+        "ripe_quantity": net(ReceptionPallet.Ripeness.MUR), "unripe_quantity": net(ReceptionPallet.Ripeness.PAS_MUR),
+        "rotten_quantity": sum((p.get("rotten_kg") or Decimal("0") for p in pallets), Decimal("0")),
+        "damaged_quantity": sum((p.get("damaged_kg") or Decimal("0") for p in pallets), Decimal("0")),
+    }
+    _apply_sort(tenant_id=tenant_id, user=user, lot=lot, values=values, occurred_at=occurred_at,
+                late_reason_code=late_reason_code, late_comment=late_comment, at_reception=True)
 
 
 PLATE_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -")
@@ -339,7 +363,18 @@ def _check_reception_details(*, article, supplier, parcel, variety, harvest_date
             errors["pallets"] = [f"{MAX_PALLETS} palettes au plus par livraison."]
         else:
             problems = []
+            sorting = [p for p in pallets if p.get("ripeness")]
+            split = [p for p in pallets if p.get("rotten_kg") or p.get("damaged_kg")]
+            if (sorting or split) and not module_active("tri_entree"):
+                problems.append("le tri à la réception est désactivé pour votre entreprise (écran Pipeline)")
+            elif sorting and len(sorting) != len(pallets):
+                problems.append("tri avant la pesée : indiquez la maturité de chaque palette")
             for n, p in enumerate(pallets, start=1):
+                rotten, damaged = p.get("rotten_kg") or Decimal("0"), p.get("damaged_kg") or Decimal("0")
+                if rotten or damaged:
+                    if p.get("waste_kg") and p["waste_kg"] != rotten + damaged:
+                        problems.append(f"palette {n} : déchets différents de pourris plus abîmés")
+                    p["waste_kg"] = rotten + damaged
                 waste = p.get("waste_kg") or Decimal("0")
                 if p["crate_count"] <= 0:
                     problems.append(f"palette {n} : nombre de caisses à saisir")
@@ -877,6 +912,7 @@ def _sort_values(s):
         "unripe_lot_id": str(s.unripe_lot_id) if s.unripe_lot_id else None,
         **{f: str(getattr(s, f)) for f in SORT_FIELDS},
         "occurred_at": s.occurred_at.isoformat(), "late_reason_code": s.late_reason_code,
+        "at_reception": s.at_reception,
     }
 
 
@@ -905,12 +941,24 @@ def sort_reception(*, tenant_id, user, lot_id, ripe_quantity=None, unripe_quanti
         errors["lot"] = [f"Le lot {lot.code} n'est pas sur votre site."]
     if errors:
         raise ValidationError(errors)
+    return _apply_sort(tenant_id=tenant_id, user=user, lot=lot, values=values, occurred_at=occurred_at,
+                       late_reason_code=late_reason_code, late_comment=late_comment)
+
+
+def _apply_sort(*, tenant_id, user, lot, values, occurred_at, late_reason_code="", late_comment="",
+                at_reception=False):
+    """Brique commune du tri. Ecran Tri : tout ce qui est trie sort du lot recu. Tri saisi a la reception
+    (tri avant la pesee) : pourris et abimes ne sont jamais entres dans le lot, seuls murs et pas murs en sortent."""
+    total = sum(values.values(), Decimal("0"))
+    kept = values["ripe_quantity"] + values["unripe_quantity"]
     unit = lot.article.get_base_unit_display()
     label = (f"Tri à la réception : {values['ripe_quantity']} {unit} mûrs, {values['unripe_quantity']} {unit} pas "
              f"mûrs, {values['rotten_quantity']} {unit} pourris, {values['damaged_quantity']} {unit} abîmés")
+    if at_reception:
+        label += " (pourris et abîmés écartés avant la pesée)"
     record_exit(tenant_id=tenant_id, user=user, lot_id=lot.id, movement_type=Movement.Type.CONSOMMATION,
-                quantity=total, occurred_at=occurred_at, reason=label, late_reason_code=late_reason_code,
-                late_comment=late_comment)
+                quantity=kept if at_reception else total, occurred_at=occurred_at, reason=label,
+                late_reason_code=late_reason_code, late_comment=late_comment)
     children = {}
     for field in ("ripe_quantity", "unripe_quantity"):
         if values[field]:
@@ -925,11 +973,12 @@ def sort_reception(*, tenant_id, user, lot_id, ripe_quantity=None, unripe_quanti
             children[field] = child
     row = ReceptionSort.objects.create(
         tenant_id=tenant_id, source_lot=lot, ripe_lot=children.get("ripe_quantity"),
-        unripe_lot=children.get("unripe_quantity"), occurred_at=occurred_at, user=user,
+        unripe_lot=children.get("unripe_quantity"), occurred_at=occurred_at, user=user, at_reception=at_reception,
         late_reason_code=late_reason_code, late_comment=late_comment, **values,
     )
     record_audit(tenant_id=tenant_id, user=user, action="create", entity=row, new_values=_sort_values(row))
     publish_event(tenant_id=tenant_id, event_type="lot.sorted", payload={
-        "sort_id": str(row.id), "lot_id": str(lot.id), **{f: str(v) for f, v in values.items()},
+        "sort_id": str(row.id), "lot_id": str(lot.id), "at_reception": at_reception,
+        **{f: str(v) for f, v in values.items()},
     })
     return row
